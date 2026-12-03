@@ -4,7 +4,7 @@
 import React, { useLayoutEffect, useRef, useState } from "react";
 import { cn } from "@/lib/utils";
 import TypeOnText, { TYPE_ON_SPEEDS } from "@/components/ui/type-on-text";
-import { DISPLAY_OUTLINE_WIDTH } from "@/components/ui/text-styles";
+import { DISPLAY_OUTLINE_WIDTH, SECTION_TITLE_SCALE } from "@/components/ui/text-styles";
 
 type TitleTextVariant = "normal" | "stretched";
 type TitleTextAnimation = "none" | "typeOn";
@@ -66,8 +66,8 @@ interface TitleTextProps {
 
   fontWeight?: TitleTextWeight;
 
-  // Keep animated and non-animated titles on one line when the design requires it.
-  singleLine?: boolean;
+  // "fit" scales uniformly. "condense" allows a taller single-line display title.
+  singleLine?: boolean | "fit" | "condense";
 
   // TypeOnText config (only used when animation="typeOn")
   typeOnStart?: string;
@@ -203,11 +203,7 @@ export const SCALE_CONFIG: Record<
     tablet: { stretchScaleX: 0.8, overallScale: 1 },
     desktop: { stretchScaleX: 0.8, overallScale: 1 },
   },
-  belief: {
-    mobile: { stretchScaleX: 0.68, overallScale: 1 },
-    tablet: { stretchScaleX: 0.65, overallScale: 1 },
-    desktop: { stretchScaleX: 0.62, overallScale: 1 },
-  },
+  belief: SECTION_TITLE_SCALE,
   "contact-cta": {
     mobile: { stretchScaleX: 0.76, overallScale: 1 },
     tablet: { stretchScaleX: 0.72, overallScale: 1 },
@@ -249,9 +245,11 @@ export default function TitleText({
   const Tag = as;
 
   const scaledInnerRef = useRef<HTMLSpanElement | null>(null);
+  const wrapperRef = useRef<HTMLDivElement | null>(null);
 
   const [breakpoint, setBreakpoint] = useState<Breakpoint | null>(null);
   const [baseHeight, setBaseHeight] = useState<number | null>(null);
+  const [lineFit, setLineFit] = useState(1);
   const [isReady, setIsReady] = useState(variant !== "stretched");
 
   const isStretched = variant === "stretched";
@@ -272,6 +270,11 @@ export default function TitleText({
 
   const effectiveStretchScaleX = stretchScaleX ?? preset.stretchScaleX;
   const effectiveOverallScale = overallScale ?? preset.overallScale;
+  const fitLine = isStretched && (singleLine === "fit" || singleLine === "condense");
+  const widthFit = fitLine ? lineFit : 1;
+  const heightFit = singleLine === "condense" ? Math.min(1, widthFit * 1.32) : widthFit;
+  const scaleX = effectiveOverallScale * effectiveStretchScaleX * widthFit;
+  const scaleY = effectiveOverallScale * heightFit;
 
   useLayoutEffect(() => {
     if (!isStretched) {
@@ -282,6 +285,7 @@ export default function TitleText({
 
     if (typeof window === "undefined") return;
     const el = scaledInnerRef.current;
+    const wrapper = wrapperRef.current;
     if (!el) return;
 
     let cancelled = false;
@@ -292,6 +296,10 @@ export default function TitleText({
       // while measuring, including during a type-on or font swap.
       const h = el.offsetHeight;
       if (h > 0) setBaseHeight(h);
+      if (fitLine && wrapper?.clientWidth && el.offsetWidth) {
+        const inkWidth = el.offsetWidth * effectiveStretchScaleX * effectiveOverallScale;
+        setLineFit(Math.min(1, Math.max(1, wrapper.clientWidth - 1) / inkWidth));
+      }
     };
 
     measure();
@@ -303,6 +311,7 @@ export default function TitleText({
     if (typeof ResizeObserver !== "undefined") {
       resizeObserver = new ResizeObserver(measure);
       resizeObserver.observe(el);
+      if (fitLine && wrapper) resizeObserver.observe(wrapper);
     }
 
     setIsReady(true);
@@ -312,10 +321,10 @@ export default function TitleText({
       cancelAnimationFrame(frame);
       resizeObserver?.disconnect();
     };
-  }, [isStretched, children, size, resolvedBreakpoint, effectiveOverallScale]);
+  }, [isStretched, children, size, resolvedBreakpoint, effectiveOverallScale, effectiveStretchScaleX, fitLine]);
 
   const measuredHeight =
-    isStretched && baseHeight != null ? baseHeight * effectiveOverallScale : null;
+    isStretched && baseHeight != null ? baseHeight * scaleY : null;
 
   const alignClass = align === "center" ? "text-center" : "text-left";
 
@@ -389,12 +398,14 @@ export default function TitleText({
 
   return (
     <div
+      ref={wrapperRef}
       className={cn(
         "relative w-full flex",
         align === "center" ? "justify-center" : "justify-start",
         className,
       )}
       style={{
+        ...(fitLine ? { overflowX: "clip", minWidth: 0 } : {}),
         ...(measuredHeight != null ? { height: `${measuredHeight}px` } : {}),
         opacity: isReady ? 1 : 0,
         transition: "opacity 150ms ease-out",
@@ -411,7 +422,7 @@ export default function TitleText({
           fillClass,
           tagOutlineClasses,
         )}
-        style={{ ...inlineMaxWidthStyle, ...varsStyle }}
+        style={fitLine ? { flex: "none", width: "max-content", marginInline: 0, ...varsStyle } : { ...inlineMaxWidthStyle, ...varsStyle }}
       >
         <span
           ref={scaledInnerRef}
@@ -420,7 +431,8 @@ export default function TitleText({
             breakpoint
               ? {
                 ...varsStyle,
-                transform: `scaleX(${effectiveStretchScaleX}) scale(${effectiveOverallScale})`,
+                transform: `scale(${scaleX}, ${scaleY})`,
+                ...(fitLine ? { transformOrigin: align === "left" ? "top left" : "top center" } : {}),
               }
               : varsStyle
           }

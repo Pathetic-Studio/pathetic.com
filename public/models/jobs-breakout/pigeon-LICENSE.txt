@@ -1,0 +1,39 @@
+Animated Bird, Pigeon
+Author: Paul Daniel Spooner (dudecon)
+
+Original source: https://peripheralarbor.com/bird.blend
+Model page: https://sketchfab.com/3d-models/animated-bird-pigeon-797d27b68af3453e865149435df6aa30
+Author public-domain dedication: https://ip.tryop.com/
+
+Author explicitly releases all of his intellectual property, past and future,
+to the public domain, permitting unrestricted use, adaptation and transformation.
+The model page points to this public-domain declaration as its actual licence.
+Sketchfab's selected licence badge is CC Attribution, so retaining this credit
+and the source link also satisfies the platform's attribution designation.
+
+Acquired 2026-11-16; web adaptation updated 2026-11-17.
+The adaptation applies the original mirror and one subdivision level, clears
+inherited sharp-edge flags and custom split normals, and exports smooth normals.
+Only deformation bones are retained; source Blender rig controls are omitted.
+The original Flapping and Gliding animations are retained. ClosedWings starts
+from the author's Standing Idle posture with corrected wing orientation and a
+pose-specific feather-fold morph that tucks the existing wing mesh against the
+body. This corrective is inactive during flight.
+
+The 2026-11-17 refinement welds duplicate coincident source surfaces to remove
+facial creasing, rounds the crown slightly, shortens the bill, and remaps the
+bill to a charcoal area of the same atlas while retaining the white cere.
+Small surface-fitted eyelids share the original material and are hidden during
+flight. The static Dead clip adds closed eyes, curled feet, folded wings and
+a continuous limp-head corrective. The scene applies the side-lying rotation.
+The final web mesh has 3,200 triangles, one material/draw and 76 skin joints.
+The deform-joint animation is baked from source world poses into a flat web rig;
+transform helpers retain the original feather shear without distorting the head.
+Torso and central-tail underside UVs sample continuous grey feathers from the
+same atlas, avoiding wing-bar artwork across the belly without altering geometry.
+
+The original low-resolution painted texture is replaced with an AI-generated
+feather atlas using its UV layout as reference. The GLB embeds a compressed JPEG;
+the standalone atlas and generation provenance are recorded in
+pigeon-texture-notes.txt. The generated texture is a local adaptation, not an
+original texture authored or endorsed by Paul Spooner.

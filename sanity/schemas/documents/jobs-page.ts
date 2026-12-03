@@ -1,5 +1,6 @@
 import { BriefcaseBusiness } from "lucide-react";
 import { defineArrayMember, defineField, defineType } from "sanity";
+import { BREAKOUT_JOBS, paletteField } from "@/components/jobs/breakout/preview-jobs";
 
 const positionField = (axis: "x" | "y" | "z", title: string, min: number, max: number) =>
   defineField({
@@ -187,6 +188,16 @@ export default defineType({
           },
         }),
       ],
+    }),
+    defineField({
+      name: "noticeboardColors", title: "Noticeboard colours", type: "object", group: "roles",
+      fields: BREAKOUT_JOBS.map(job => defineField({
+        name: paletteField(job.slug), title: job.title, type: "object", options: { collapsible: true, collapsed: true },
+        fields: [
+          defineField({ name: "panelColor", title: "Panel colour", type: "color", options: { disableAlpha: true }, initialValue: { hex: job.panelColor } }),
+          defineField({ name: "textColor", title: "Text colour", type: "color", options: { disableAlpha: true }, initialValue: { hex: job.textColor } }),
+        ],
+      })),
     }),
     defineField({ name: "meta_title", title: "Meta title", type: "string", group: "seo" }),
     defineField({ name: "meta_description", title: "Meta description", type: "text", group: "seo" }),

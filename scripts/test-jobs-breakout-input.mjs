@@ -1,0 +1,226 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import ts from 'typescript';
+import * as THREE from 'three';
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const source = await fs.readFile(path.join(root, 'components/jobs/breakout/engine.ts'), 'utf8');
+const ast = ts.createSourceFile('engine.ts', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+const engine = ast.statements.find(node => ts.isClassDeclaration(node) && node.name.text === 'BreakoutEngine');
+const meleePredicate = ast.statements.find(node => ts.isVariableStatement(node) && node.declarationList.declarations.some(d => d.name.getText(ast) === 'isMeleeTool'));
+const names = ['start', 'resumeOfficeMedia', 'pauseOfficeMedia', 'pauseRadio', 'tuneRadio', 'bindEvents', 'endLookDrag', 'setPaused', 'openJob', 'updatePointer', 'updateVegetationPointer', 'look', 'beginCorpseDrag', 'moveCorpseDrag', 'finishCorpseDrag'];
+const members = names.map(name => {
+  const member = engine.members.find(node => node.name?.getText(ast) === name);
+  assert(member, `Exercise the actual ${name} implementation`);
+  return member.getText(ast);
+});
+const compiled = ts.transpileModule(`${meleePredicate.getText(ast)}\nclass InputHarness { ${members.join('\n')} }`, {
+  compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.ESNext },
+}).outputText;
+const noop = () => {};
+
+function setup() {
+  const listeners = new Map(), captures = new Set(), clicks = [], swings = [], jobs = [], document = { pointerLockElement: null, hidden: false, exitPointerLock: noop };
+  class HTMLElement {
+    constructor(selector) { this.selector = selector; }
+    closest(selectors) { return selectors.split(',').includes(this.selector) ? this : null; }
+  }
+  const card = new HTMLElement('[data-active-job]'), nav = new HTMLElement('a');
+  const window = {}, canvas = {
+    style: {}, focus: noop, getBoundingClientRect: () => ({ left: 0, top: 0, width: 1000, height: 700 }),
+    hasPointerCapture: id => captures.has(id), setPointerCapture: id => captures.add(id),
+    releasePointerCapture(id) {
+      if (captures.delete(id)) dispatch(canvas, 'lostpointercapture', { pointerId: id });
+    },
+  };
+  const Harness = new Function('THREE', 'window', 'document', 'HTMLElement', 'Element', 'WEAPONS', `${compiled}\nreturn InputHarness;`)(THREE, window, document, HTMLElement, HTMLElement, []);
+  const state = Object.assign(new Harness(), {
+    equipment: { radioIntact: true, updateRadioWaves: noop }, radioManuallyPaused: false, radioPlaying: false,
+    radioSound: { paused: true, plays: 0, play() { this.plays++; this.paused = false; return Promise.resolve(); }, pause() { this.paused = true; } },
+    renderer: { domElement: canvas }, host: { style: { setProperty: noop } },
+    corpsePointer: null, labelHover: null, stars: [{ included: true, job: { key: 'preview-designer' } }],
+    pigeon: { isCorpseDragging: false, pick: null, moves: 0, releases: [], hitCorpse() { return this.pick; }, beginCorpseDrag() { this.isCorpseDragging = true; return true; }, moveCorpseDrag() { this.moves++; }, endCorpseDrag(throwIt) { if (this.isCorpseDragging) this.releases.push(throwIt); this.isCorpseDragging = false; } },
+    targetRay: noop, camera: new THREE.PerspectiveCamera(), ray: new THREE.Raycaster(),
+    active: true, paused: false, phase: 'landscape', weapon: null, compact: false,
+    dragging: false, dragPointer: null, starDrag: null, firingPointer: null, shooting: false,
+    dragX: 0, dragY: 0, dragDistance: 0, pointerInside: false,
+    pointer: new THREE.Vector2(), vegetationPointer: new THREE.Vector2(), vegetationPointerActive: false, vegetationPointerRevision: 0,
+    keys: new Set(), movement: new THREE.Vector2(), yaw: 0, pitch: 0,
+    environment: { landscape: { resetInfluence: noop } },
+    hammer: { setActive: noop, swing: () => swings.push(true) }, callbacks: { error: noop, job: job => jobs.push(job) },
+    beginOfficeGrab: () => false, finishOfficeGrab: noop, updateCursor: noop, beginStarDrag: () => false, moveStarDrag: noop, finishStarDrag: noop,
+    emit: noop, dropTool: noop, equip: noop,
+    interact(pickupOnly = false) { clicks.push({ pickupOnly, pointer: this.pointer.toArray() }); },
+    listen(target, type, callback) {
+      if (!listeners.has(target)) listeners.set(target, new Map());
+      const types = listeners.get(target);
+      if (!types.has(type)) types.set(type, []);
+      types.get(type).push(callback);
+    },
+  });
+  function dispatch(target, type, fields = {}) {
+    const event = { type, target: canvas, pointerType: 'mouse', pointerId: 1, button: 0, buttons: 1,
+      clientX: 500, clientY: 350, movementX: 0, movementY: 0, isPrimary: true, preventDefault: noop, ...fields };
+    for (const callback of listeners.get(target)?.get(type) ?? []) callback(event);
+  }
+  state.bindEvents();
+  const rightDown = () => { dispatch(canvas, 'pointerdown', { button: 2, buttons: 2 }); dispatch(canvas, 'mousedown', { button: 2, buttons: 2 }); };
+  const leftClick = fields => {
+    dispatch(canvas, 'pointerdown', fields); dispatch(canvas, 'mousedown', fields);
+    dispatch(window, 'pointerup', { buttons: 0, ...fields });
+  };
+  return { state, canvas, window, document, captures, clicks, swings, jobs, card, nav, dispatch, rightDown, leftClick };
+}
+
+// Ordinary desktop clicks generate pointerdown followed by mousedown. They
+// must interact once, while a second mouse button only generates mousedown.
+{
+  const h = setup(); h.leftClick({ clientX: 740, clientY: 210 });
+  assert.equal(h.clicks.length, 1, 'A normal desktop click must fire exactly once');
+  assert.deepEqual(h.clicks[0].pointer, [.48, .4], 'Use the current click position');
+}
+{
+  const h = setup(); h.rightDown(); assert(h.state.dragging && h.captures.has(1));
+  h.dispatch(h.window, 'pointermove', { button: -1, buttons: 2, clientX: 545, clientY: 365 });
+  assert(h.state.yaw < 0 && h.state.pitch < 0, 'Right-drag still turns the view');
+  const oldYaw = h.state.yaw;
+  // Pointer Events dispatch pointermove, not another pointerdown, for this chord.
+  h.dispatch(h.window, 'pointermove', { button: 0, buttons: 3, clientX: 600, clientY: 300 });
+  h.dispatch(h.canvas, 'mousedown', { button: 0, buttons: 3, clientX: 600, clientY: 300 });
+  assert.equal(h.clicks.length, 1, 'Left press while right is held must interact once');
+  assert.deepEqual(h.clicks[0].pointer, [600 / 1000 * 2 - 1, 1 - 300 / 700 * 2]);
+  assert(h.state.yaw <= oldYaw, 'The preceding drag movement remains applied');
+  h.dispatch(h.window, 'pointerup', { button: 2, buttons: 0 });
+  h.leftClick(); assert.equal(h.clicks.length, 2, 'A later normal click still works');
+}
+
+for (const interruption of ['lostpointercapture', 'pointercancel', 'blur', 'hidden', 'pause', 'buttons-up', 'fresh-primary']) {
+  const h = setup(); h.rightDown(); assert(h.state.dragging);
+  if (interruption === 'lostpointercapture') { h.captures.delete(1); h.dispatch(h.canvas, interruption); }
+  if (interruption === 'pointercancel') h.dispatch(h.window, interruption, { buttons: 0 });
+  if (interruption === 'blur') h.dispatch(h.window, interruption);
+  if (interruption === 'hidden') { h.document.hidden = true; h.dispatch(h.document, 'visibilitychange'); h.document.hidden = false; }
+  if (interruption === 'pause') { h.state.setPaused(true); h.state.setPaused(false); }
+  if (interruption === 'buttons-up') h.dispatch(h.window, 'pointermove', { buttons: 0, clientX: 590, clientY: 270 });
+  // A lost release without any other event must also recover at the next press.
+  if (interruption !== 'fresh-primary') {
+    assert.equal(h.state.dragging, false, `${interruption} must clear look dragging`);
+    assert.equal(h.state.dragPointer, null, `${interruption} must clear the captured pointer ID`);
+  }
+  h.leftClick({ clientX: 590, clientY: 270 });
+  assert.equal(h.clicks.length, 1, `${interruption} must not strand the next pigeon click`);
+  assert.equal(h.state.dragging, false); assert.equal(h.state.dragPointer, null);
+}
+
+{
+  const h = setup();
+  h.dispatch(h.canvas, 'pointerdown', { pointerType: 'touch', pointerId: 7 });
+  assert.equal(h.clicks.length, 0, 'Touch waits until tap release to separate a swipe');
+  h.dispatch(h.window, 'pointerup', { pointerType: 'touch', pointerId: 7, buttons: 0 });
+  h.dispatch(h.canvas, 'mousedown', { sourceCapabilities: { firesTouchEvents: true } });
+  assert.equal(h.clicks.length, 1, 'Touch tap and compatibility mouse events must not double-fire');
+  assert.equal(h.state.dragging, false); assert.equal(h.state.dragPointer, null);
+  h.dispatch(h.canvas, 'pointerdown', { pointerType: 'touch', pointerId: 8 });
+  h.dispatch(h.window, 'pointermove', { pointerType: 'touch', pointerId: 8, clientX: 560, clientY: 380 });
+  h.dispatch(h.window, 'pointerup', { pointerType: 'touch', pointerId: 8, buttons: 0, clientX: 560, clientY: 380 });
+  assert.equal(h.clicks.length, 1, 'A real touch swipe must remain a look gesture');
+  assert(h.state.yaw < 0 && h.state.pitch < 0);
+}
+
+{
+  const h = setup(); h.rightDown(); h.state.keys.add('KeyW'); h.state.movement.set(1, 1);
+  const job = { key: 'preview-designer' }; h.state.openJob(job);
+  assert.deepEqual(h.jobs, [job]); assert(!h.state.paused, 'Opening a job must leave the scene clock running');
+  assert(!h.state.dragging && h.captures.size === 0, 'Opening a card releases the look gesture');
+  assert.equal(h.state.keys.size, 0); assert.equal(h.state.movement.length(), 0, 'No held movement may leak into reading a card');
+  h.state.pointer.set(.4, .3);
+  h.dispatch(h.canvas, 'pointerleave', { relatedTarget: h.card });
+  assert.deepEqual(h.state.pointer.toArray(), [.4, .3], 'Entering the card must not snap the camera to centre');
+  h.dispatch(h.window, 'pointermove', { target: h.card, clientX: 650, clientY: 280, buttons: 0 });
+  assert(Math.abs(h.state.pointer.x - .3) < 1e-9 && Math.abs(h.state.pointer.y - .2) < 1e-9, 'Desktop camera follows the mouse over job text');
+  assert(!h.state.vegetationPointerActive, 'Card interaction must not brush grass through the text');
+  const aim = h.state.pointer.clone();
+  h.dispatch(h.window, 'pointermove', { target: h.card, pointerType: 'touch', clientX: 700, clientY: 400 });
+  assert(h.state.pointer.equals(aim), 'Touch scrolling the card must not pan the scene');
+  h.dispatch(h.window, 'keydown', { target: h.card, code: 'ArrowDown' });
+  assert.equal(h.state.keys.size, 0, 'Reading the card with arrow keys must not walk the player');
+  h.dispatch(h.canvas, 'pointerleave', { relatedTarget: h.nav });
+  assert.equal(h.state.pointer.length(), 0, 'Leaving the scene for navigation still releases camera parallax');
+  h.state.setPaused(true); h.state.openJob(job);
+  assert.equal(h.jobs.length, 1, 'A full-page modal must block opening jobs underneath');
+  h.dispatch(h.window, 'pointermove', { target: h.card, clientX: 750, clientY: 210 });
+  assert.equal(h.state.pointer.length(), 0, 'Full-page modals still pause scene input');
+}
+
+console.log('Breakout input passed: interrupted look recovery, mouse chords, single desktop/touch activation, live job-card camera tracking, isolated card scrolling and full-modal pause.');
+
+// A corpse grip owns its pointer: touch must drag the bird, not rotate the
+// camera or accidentally open a role. Interruptions always release the grip.
+for (const pointerType of ['mouse', 'touch']) for (const ending of ['pointerup', 'pointercancel', 'lostpointercapture', 'blur', 'visibilitychange', 'pause']) {
+  const h = setup(); h.state.pigeon.pick = 1;
+  const fields = { pointerType, pointerId: 9, clientX: 300, clientY: 450 };
+  h.dispatch(h.canvas, 'pointerdown', fields);
+  assert.equal(h.state.corpsePointer, 9); assert(h.state.pigeon.isCorpseDragging && h.captures.has(9));
+  h.dispatch(h.window, 'pointermove', { ...fields, clientX: 370, clientY: 410 });
+  assert.equal(h.state.pigeon.moves, 1); assert.equal(h.state.yaw, 0);
+  assert(!h.state.vegetationPointerActive && h.clicks.length === 0);
+  if (ending === 'pause') h.state.setPaused(true);
+  else if (ending === 'blur') h.dispatch(h.window, ending, fields);
+  else if (ending === 'visibilitychange') { h.document.hidden = true; h.dispatch(h.document, ending, fields); }
+  else h.dispatch(ending === 'lostpointercapture' ? h.canvas : h.window, ending, { ...fields, buttons: 0, clientX: 370, clientY: 410 });
+  assert(!h.state.pigeon.isCorpseDragging && h.state.corpsePointer === null);
+  assert.equal(h.captures.size, 0);
+  assert.deepEqual(h.state.pigeon.releases, [ending === 'pointerup']);
+}
+console.log('Corpse input passed: mouse/touch grips, move ownership, release, cancel, lost capture, blur, visibility and pause.');
+
+{
+  const h = setup(), { state } = h;
+  state.start();
+  assert(!state.radioSound.paused, 'The station starts on the first office frame without a click');
+  h.leftClick();
+  assert.equal(state.radioSound.plays, 1, 'Gestures after arrival do not restart the recording');
+  state.setPaused(true);
+  assert(state.radioSound.paused);
+  state.setPaused(false);
+  assert(!state.radioSound.paused, 'Returning to the office resumes its radio');
+  h.dispatch(state.radioSound, 'playing');
+  assert(state.radioPlaying, 'Only confirmed playback enables the speaker waves');
+  h.dispatch(state.radioSound, 'waiting');
+  assert(!state.radioPlaying, 'Buffering hides the waves');
+  state.equipment.radioIntact = false; state.pauseRadio(); h.leftClick();
+  assert(state.radioSound.paused && !state.radioPlaying, 'A broken radio cannot restart on the next click');
+}
+{
+  const h = setup(), { state } = h;
+  state.radioSound.currentTime = 0;
+  state.start(); state.tuneRadio();
+  assert(state.radioSound.paused, 'Clicking the stereo stops it even at playback time zero');
+  h.leftClick(); state.setPaused(true); state.setPaused(false);
+  assert(state.radioSound.paused, 'Other gestures and closing a modal must respect the power switch');
+  state.tuneRadio();
+  assert(!state.radioSound.paused, 'A second tap resumes the recording');
+}
+{
+  const h = setup(), { state } = h;
+  const play = state.radioSound.play;
+  state.radioSound.play = () => Promise.reject(new DOMException('Gesture required', 'NotAllowedError'));
+  state.start();
+  state.radioSound.play = play;
+  h.dispatch(h.canvas, 'pointerdown', { pointerType: 'touch', pointerId: 21 });
+  assert(state.radioSound.paused, 'Touch playback must wait for the activating release');
+  h.dispatch(h.window, 'pointerup', { pointerType: 'touch', pointerId: 21, buttons: 0 });
+  assert(!state.radioSound.paused);
+}
+{
+  const h = setup(), { state } = h;
+  state.phase = 'office';
+  const grip = { pointerId: 8, x: 500, y: 350, distance: 5, carryDistance: 4, moved: false };
+  state.officeGrab = grip;
+  h.dispatch(h.window, 'pointermove', { pointerType: 'touch', pointerId: 8, clientX: 502, clientY: 351 });
+  assert(!grip.moved, 'Touch jitter must not pull heavy furniture toward the camera');
+  h.dispatch(h.window, 'pointermove', { pointerType: 'touch', pointerId: 8, clientX: 516, clientY: 354 });
+  assert(grip.moved, 'An intentional drag engages the carry motion');
+}

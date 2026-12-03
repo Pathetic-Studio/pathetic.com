@@ -1,6 +1,9 @@
 'use client';
 
-import { XButton } from "@/components/ui/close-button";
+import { JobDetail } from "./job-detail";
+import type { PortableTextBlock } from "@portabletext/react";
+import { createJobStarShape, createJobGlowTexture, createMonitorTexture, resolveJobStarColor } from "./office-visuals";
+export { resolveJobStarColor } from "./office-visuals";
 import { useEffect, useRef, useState } from 'react';
 import * as CANNON from 'cannon-es';
 import * as THREE from 'three';
@@ -12,12 +15,18 @@ import { createJobsTitleMesh } from './jobs-title';
 
 export type JobsSceneJob = {
   key: string;
+  slug: string;
   title: string;
+  panelColor?: string;
+  textColor?: string;
+  source?: "pathetic" | "partner";
   starColor?: JobStarColorName | null;
   team?: string | null;
+  jobType?: string;
   location?: string | null;
   employmentType?: string | null;
   summary?: string | null;
+  description?: PortableTextBlock[];
   applyUrl?: string | null;
   applyLabel?: string | null;
   position?: {
@@ -27,7 +36,7 @@ export type JobsSceneJob = {
   } | null;
 };
 
-export type JobStarColorName = 'yellow' | 'pink' | 'blue' | 'orange';
+export type JobStarColorName = 'yellow' | 'pink' | 'blue' | 'orange' | 'magenta' | 'cyan';
 
 type JobStar = {
   key: string;
@@ -121,12 +130,6 @@ const BOX_BAND_MATERIAL_NAME = 'Material.002';
 const BOX_BASE_NODE_NAME = 'cube';
 const BOX_BAND_NODE_NAME = 'cube.001';
 const COMPUTER_SCREEN_MATERIAL_NAME = 'screen_hey';
-const JOB_STAR_COLORS: Record<JobStarColorName, string> = {
-  yellow: '#D8FF56',
-  pink: '#F22978',
-  blue: '#168CF2',
-  orange: '#FF8A1F',
-};
 const DEFAULT_JOB_POSITIONS: ReadonlyArray<readonly [number, number, number]> = [
   [-2.25, 0.92, -0.55],
   [0.1, 1.42, -0.95],
@@ -138,53 +141,6 @@ const DEFAULT_JOB_POSITIONS: ReadonlyArray<readonly [number, number, number]> = 
 
 function clamp(value: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, value));
-}
-
-export function resolveJobStarColor(color?: JobStarColorName | null): string {
-  return JOB_STAR_COLORS[color || 'yellow'];
-}
-
-function createJobStarShape(): THREE.Shape {
-  // Matches the slightly squat five-point star used by the site navigation
-  // and newsletter controls, instead of the generic eight-point burst.
-  const points: ReadonlyArray<readonly [number, number]> = [
-    [0, 0.4886],
-    [0.125, 0.1364],
-    [0.5, 0.1364],
-    [0.1818, -0.0795],
-    [0.2955, -0.4432],
-    [0, -0.2273],
-    [-0.2955, -0.4432],
-    [-0.1818, -0.0795],
-    [-0.5, 0.1364],
-    [-0.125, 0.1364],
-  ];
-  const shape = new THREE.Shape();
-  points.forEach(([x, y], index) => {
-    if (index === 0) shape.moveTo(x, y);
-    else shape.lineTo(x, y);
-  });
-
-  shape.closePath();
-  return shape;
-}
-
-function createJobGlowTexture(): THREE.CanvasTexture {
-  const canvas = document.createElement('canvas');
-  canvas.width = 256;
-  canvas.height = 256;
-  const context = canvas.getContext('2d');
-  if (!context) throw new Error('Unable to create job glow texture');
-  const gradient = context.createRadialGradient(128, 128, 10, 128, 128, 128);
-  gradient.addColorStop(0, 'rgba(255, 255, 255, .82)');
-  gradient.addColorStop(0.3, 'rgba(255, 255, 255, .38)');
-  gradient.addColorStop(0.7, 'rgba(255, 255, 255, .1)');
-  gradient.addColorStop(1, 'rgba(255, 255, 255, 0)');
-  context.fillStyle = gradient;
-  context.fillRect(0, 0, 256, 256);
-  const texture = new THREE.CanvasTexture(canvas);
-  texture.colorSpace = THREE.SRGBColorSpace;
-  return texture;
 }
 
 function createDuckAudio(): HTMLAudioElement {
@@ -372,40 +328,6 @@ function createGrassBladeGeometry(): THREE.BufferGeometry {
   geometry.setIndex([0, 1, 2, 0, 2, 5, 5, 2, 4, 4, 2, 3]);
   geometry.computeVertexNormals();
   return geometry;
-}
-
-function createMonitorTexture(disposables: Disposable[]): THREE.CanvasTexture {
-  const canvas = document.createElement('canvas');
-  canvas.width = 512;
-  canvas.height = 256;
-  const context = canvas.getContext('2d');
-  if (context) {
-    context.fillStyle = '#fff';
-    context.fillRect(0, 0, canvas.width, canvas.height);
-  }
-
-  const texture = new THREE.CanvasTexture(canvas);
-  texture.colorSpace = THREE.SRGBColorSpace;
-  texture.magFilter = THREE.LinearFilter;
-  texture.center.set(0.5, 0.5);
-  texture.rotation = Math.PI;
-  const logo = new Image();
-  logo.onload = () => {
-    if (!context) return;
-    context.save();
-    // Preserve the monitor model's mirrored UV orientation.
-    context.translate(canvas.width, 0);
-    context.scale(-1, 1);
-    const width = 352;
-    const height = width * logo.naturalHeight / logo.naturalWidth;
-    context.drawImage(logo, (512 - width) / 2, (256 - height) / 2, width, height);
-    context.restore();
-    texture.needsUpdate = true;
-  };
-  logo.src = '/images/network/profile-logo.svg';
-  texture.addEventListener('dispose', () => { logo.onload = null; });
-  disposables.push(texture);
-  return texture;
 }
 
 function cannonVec(vector: THREE.Vector3): CANNON.Vec3 {
@@ -2749,33 +2671,7 @@ export function JobsOfficeScene({
         </div>
 
         {activeJob && (
-          <article ref={detailRef} className={styles.detail} data-active-job={activeJob.key}>
-            <XButton className={styles.detailClose} onClick={() => clearSelectionRef.current()} aria-label="Close job details" />
-            {activeJob.team && <p className={styles.detailTeam}>{activeJob.team}</p>}
-            <h2 className={styles.detailTitle}>{activeJob.title}</h2>
-            {(activeJob.location || activeJob.employmentType) && (
-              <p className={styles.detailMeta}>
-                {[activeJob.location, activeJob.employmentType].filter(Boolean).join(' · ')}
-              </p>
-            )}
-            {activeJob.summary && (
-              <div className={styles.detailCopy}>
-                {activeJob.summary.split(/\n\s*\n/).map((paragraph, index) => (
-                  <p key={index}>{paragraph}</p>
-                ))}
-              </div>
-            )}
-            {activeJob.applyUrl && (
-              <a
-                className={styles.detailLink}
-                href={activeJob.applyUrl}
-                target={activeJob.applyUrl.startsWith('http') ? '_blank' : undefined}
-                rel={activeJob.applyUrl.startsWith('http') ? 'noreferrer' : undefined}
-              >
-                {activeJob.applyLabel || 'Apply for this role'}
-              </a>
-            )}
-          </article>
+          <JobDetail ref={detailRef} job={activeJob} onClose={() => clearSelectionRef.current()} />
         )}
 
         {jobs.length === 0 && <p className={styles.empty}>{emptyMessage}</p>}

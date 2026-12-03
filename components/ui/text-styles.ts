@@ -40,6 +40,13 @@ export const TEXT_WIDTHS = {
   bodyCompact: "w-[min(84vw,32rem)] max-w-[32rem]",
 } as const;
 
+// The Our Work display proportions, also used for lettering printed in the 3D scene.
+export const SECTION_TITLE_SCALE = {
+  mobile: { stretchScaleX: 0.68, overallScale: 1 },
+  tablet: { stretchScaleX: 0.65, overallScale: 1 },
+  desktop: { stretchScaleX: 0.62, overallScale: 1 },
+} as const;
+
 export const DISPLAY_OUTLINE_WIDTH = 1.5;
 export const DISPLAY_OUTLINE_WIDTHS = {
   standard: 1.5,

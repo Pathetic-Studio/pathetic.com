@@ -1,0 +1,24 @@
+M1911_a gun by dashan112
+https://sketchfab.com/3d-models/m1911-a-gun-1baf407282f74403a2e4f79da2c4ce2f
+Licensed under Creative Commons Attribution 4.0:
+https://creativecommons.org/licenses/by/4.0/
+
+Reused from Jono's portfolio. Runtime fit/orientation adjusted for the Pathetic
+Jobs Breakout prototype.
+
+Claw Hammer by LonesomeDucky
+https://opengameart.org/content/claw-hammer-0
+CC0 1.0 Universal. Low-resolution original with baked base colour, metalness, roughness and normal maps.
+Exported with scripts/export-jobs-hammer.py and compressed with scripts/prepare-jobs-hammer.mjs.
+
+Claw hammer, 16 oz by Innerscene (earlier prototype asset)
+https://www.innerscene.com/tools/library/3d-parts/claw-hammer-16-oz-96cc37bc
+CC0 1.0 Universal (public domain):
+https://creativecommons.org/publicdomain/zero/1.0/
+
+Original 1,012-triangle model. Its steel and hickory textures were resized to
+512px WebP and the mesh was oriented for the desk and hand poses.
+
+Sledgehammer 01 by Dylan Guzman / Poly Haven (earlier prototype asset)
+https://polyhaven.com/a/sledgehammer_01
+CC0 1.0 Universal: https://creativecommons.org/publicdomain/zero/1.0/

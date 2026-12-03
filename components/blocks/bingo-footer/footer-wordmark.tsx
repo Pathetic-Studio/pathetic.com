@@ -2,6 +2,7 @@
 
 import { useLayoutEffect, useRef, useState } from "react";
 import LogoAnimated from "@/components/logo-animated";
+import { flipFace } from "@/components/ui/hover-flip";
 import styles from "./bingo-footer.module.css";
 
 type Letter = { path: string; x: number; width: number };
@@ -10,7 +11,6 @@ const HEIGHT = 664.54;
 
 export default function FooterWordmark() {
   const source = useRef<HTMLDivElement>(null);
-  const animations = useRef(new Map<HTMLElement, Animation>());
   const [letters, setLetters] = useState<Letter[]>([]);
   useLayoutEffect(() => {
     const paths = source.current?.querySelectorAll<SVGPathElement>("path");
@@ -18,20 +18,10 @@ export default function FooterWordmark() {
       const box = path.getBBox();
       return { path: path.getAttribute("d") || "", x: box.x, width: box.width };
     }));
-    const active = animations.current;
-    return () => { active.forEach((animation) => animation.cancel()); active.clear(); };
   }, []);
   const flip = (button: HTMLButtonElement) => {
-    const face = button.firstElementChild as HTMLElement;
-    if (matchMedia("(prefers-reduced-motion: reduce)").matches || animations.current.has(face)) return;
-    const axis = Math.random() < 0.5 ? "X" : "Y";
-    const direction = Math.random() < 0.5 ? -1 : 1;
-    const animation = face.animate([
-      { transform: `rotate${axis}(0deg)` },
-      { transform: `rotate${axis}(${direction * 360}deg)` },
-    ], { duration: 720, easing: "cubic-bezier(.32,0,.2,1)" });
-    animations.current.set(face, animation);
-    animation.onfinish = () => { animations.current.delete(face); animation.cancel(); };
+    const face = button.firstElementChild;
+    if (face) flipFace(face, Math.random() < .5 ? "X" : "Y", Math.random() < .5 ? -1 : 1);
   };
   return (
     <div className={styles.wordmark} data-footer-wordmark>

@@ -1,0 +1,9 @@
+Grass 004 by ambientCG / Lennart Demes.
+Source: https://ambientcg.com/view?id=Grass004
+License: Creative Commons CC0 1.0 Universal.
+License information: https://docs.ambientcg.com/license/
+Source texture dimensions: approximately 1.4m × 1.4m.
+
+meadow-grass-color.webp: converted from Grass004_1K-JPG_Color.jpg, 1024px, WebP quality 88.
+meadow-grass-normal.webp: converted from Grass004_1K-JPG_NormalGL.jpg, 768px, WebP quality 90.
+Color map is loaded as sRGB; OpenGL normal map is loaded without color-space conversion.

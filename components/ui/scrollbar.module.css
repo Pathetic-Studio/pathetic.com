@@ -1,0 +1,29 @@
+.track {
+  right: 0;
+  box-sizing: border-box;
+  width: 8px;
+  border: 1px solid currentColor;
+  padding: 1px;
+  touch-action: none;
+  user-select: none;
+  cursor: grab;
+}
+.page { position: fixed; z-index: 85; color: #000; background: #fff; }
+.panel {
+  position: absolute;
+  right: var(--scrollbar-right, 0px);
+  inset-block: var(--scrollbar-start, 0px) 0;
+  color: inherit;
+}
+.track[hidden] { display: none; }
+.track::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 0 -16px;
+}
+.panel::before { inset-inline: -8px; }
+.track:active { cursor: grabbing; }
+.track:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+.thumb { width: 100%; background: currentColor; pointer-events: none; }
+@media (min-width: 640px) { .track { width: 10px; } }
+@media (min-width: 1024px) { .panel { width: 12px; } }

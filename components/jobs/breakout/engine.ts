@@ -1,0 +1,1835 @@
+import * as THREE from "three";
+import type { Body } from "cannon-es";
+import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
+import { OfficeDestruction, BREAKOUT_TARGET } from "./destruction";
+import { OfficeEquipment } from "./office-equipment";
+import { OfficeMonitor } from "./office-monitor";
+import { buildEnvironment, createStarGeometry, terrainHeight } from "./environment";
+import { createWeapon, fitPortfolioPistol, hammerColliderParts, WEAPONS, type MeleeTool, type Resource, type WeaponId } from "./weapons";
+import { LANDSCAPE_ARRIVAL_Z, LANDSCAPE_STAR_Z, LANDSCAPE_EYE_HEIGHT } from "./landscape";
+import { CursorHammer } from "./melee";
+import { WeaponPickup } from "./weapon-pickup";
+import { PhoneMemes } from "./phone-memes";
+import { CUP, LatteCup } from "./latte-cup";
+import { LatteEffects } from "./latte-effects";
+import { MatrixDeskModel } from "./matrix-desk-model";
+import { MatrixOfficePaint } from "./matrix-office-paint";
+import { matrixOfficeWaiting, showMatrixOffice, officePullbackProgress, officePaintProgress, matrixCityView, cancelMatrixOffice } from "@/lib/matrix-office-passage";
+import { findToolLanding } from "./tool-landing";
+import { takeOfficeRadio } from "@/lib/office-radio";
+import { jobGridSlots, type JobGridSlot } from "./job-grid";
+import { jobOverheadPlan, OVERHEAD_ROTATION, positionOverheadJobs } from "./job-overhead";
+import { STAR_GLOW, createBreakoutStarGlowTexture, createBreakoutStarGlowMaterial, updateBreakoutStarAppearance } from "./star-appearance";
+import { createBreakoutLighting } from "./lighting";
+import { PigeonFlyby } from "./pigeon-flyby";
+import { FieldNoticeboard } from "./noticeboard";
+import { postingType, type PostingFilters } from "./noticeboard-postings";
+import type { BoardLocation } from "./noticeboard-location";
+import type { JobsSceneJob } from "../jobs-office-scene";
+import { resolveJobStarColor } from "../office-visuals";
+
+export type Phase = "ready" | "office" | "escaping" | "landscape";
+export type JobLayout = "free" | "grid" | "overhead";
+export type BoardStage = "field" | "approaching" | "reading" | "leaving";
+const isMeleeTool = (id: WeaponId | null): id is MeleeTool => id === "hammer" || id === "bat";
+const FLAT_STAR_ROTATION = new THREE.Quaternion().setFromEuler(new THREE.Euler(-Math.PI / 2, 0, 0));
+export type BreakoutState = { phase: Phase; weapon: WeaponId | null; destroyed: number; prompt: string; locked: boolean; boardStage: BoardStage };
+type Callbacks = { entry(): BoardLocation; ready(): void; update(state: BreakoutState): void; job(job: JobsSceneJob): void; error(): void };
+type Effect = { mesh: THREE.Mesh; velocity: THREE.Vector3; life: number; total: number };
+type DeskTool = { id: WeaponId; root: THREE.Group; hit: THREE.Mesh; home: THREE.Vector3; body?: Body; height: number; pickedUp?: boolean };
+type ReturningTool = { start: number; from: THREE.Vector3; to: THREE.Vector3; rotation: THREE.Quaternion; rest: THREE.Quaternion; scale: number };
+type JobStar = { mesh: THREE.Mesh<THREE.ExtrudeGeometry, THREE.MeshBasicMaterial>; glow: THREE.Sprite; job: JobsSceneJob; home: THREE.Vector3; origin: THREE.Vector3; velocity: THREE.Vector3; outsideTime: number; recovering: boolean; label: HTMLButtonElement | null; included: boolean; layoutIndex: number; reveal: number; hover: number; baseColor: THREE.Color };
+type StarDrag = { star: JobStar; pointerId: number; x: number; y: number; threshold: number; moved: boolean; plane: THREE.Plane; offset: THREE.Vector3; sampleTime: number };
+
+export class BreakoutEngine {
+  private deskModel: MatrixDeskModel;
+  private entryPaint?: MatrixOfficePaint;
+  private landscapeWarmupPending = false;
+  private renderer: THREE.WebGLRenderer;
+  private scene = new THREE.Scene();
+  private camera = new THREE.PerspectiveCamera(65, 1, 0.06, 450);
+  private physics: OfficeDestruction;
+  private equipment: OfficeEquipment;
+  private radioPlaying = false;
+  private radioManuallyPaused = false;
+  private radioSound: HTMLAudioElement;
+  private resources: Resource[] = [];
+  private shaderWarmups = new Set<Promise<unknown>>();
+  private environment: ReturnType<typeof buildEnvironment>;
+  private lighting: ReturnType<typeof createBreakoutLighting>;
+  private pigeon: PigeonFlyby;
+  private tools: DeskTool[] = [];
+  private computer: OfficeMonitor | null = null;
+  private computerDropPending = false;
+  private held = new THREE.Group();
+  private weaponScene = new THREE.Scene();
+  private weaponCamera = new THREE.PerspectiveCamera(55, 1, .03, 10);
+  private hammer: CursorHammer;
+  private pickup = new WeaponPickup();
+  private phoneMemes: PhoneMemes;
+  private latte: LatteCup;
+  private latteEffects: LatteEffects;
+  private latteTool!: DeskTool;
+  private lattePose = new THREE.Matrix4();
+  private returningTools = new Map<DeskTool, ReturningTool>();
+  private officeGrab: { pointerId: number; x: number; y: number; distance: number; carryDistance: number; moved: boolean } | null = null;
+  private grabTarget = new THREE.Vector3();
+  private officeCursor: "default" | "pointer" | "grab" = "default";
+  private officePickRay = new THREE.Ray();
+  private officePickRevision = -1;
+  private officePick?: THREE.Intersection;
+  private pickupDestination = new THREE.Matrix4();
+  private toolModels = new Map<WeaponId, THREE.Group>();
+  private stars: JobStar[] = [];
+  private starGroup = new THREE.Group();
+  private board?: FieldNoticeboard;
+  private boardOpen = false;
+  private jobLayout: JobLayout = "free";
+  private overhead = jobOverheadPlan(0, 1, 1);
+  private overheadScroll = -1;
+  private meadowScroll = -1;
+  private viewTravel: {
+    start: number; position: THREE.Vector3; clearance: number; rotation: THREE.Quaternion; boardBlend: number; boardPath?: THREE.CatmullRomCurve3;
+    stars: { position: THREE.Vector3; rotation: THREE.Quaternion; scale: number }[];
+  } | null = null;
+  private viewBlend = 1;
+  private cameraGoal = new THREE.Vector3();
+  private layoutEuler = new THREE.Euler();
+  private cameraOrientation = new THREE.Quaternion();
+  private jobFilter: string | null = null;
+  private hoveredStar: JobStar | null = null;
+  private labelHover: JobStar | null = null;
+  private gridSlots: JobGridSlot[] = [];
+  private gridTarget = new THREE.Vector3();
+  private starDrag: StarDrag | null = null;
+  private corpsePointer: number | null = null;
+  private effects: Effect[] = [];
+  private effectGeometry = new THREE.IcosahedronGeometry(1, 0);
+  private effectMaterial = new THREE.MeshBasicMaterial({ color: 0xffdd85, transparent: true, depthWrite: false });
+  private dustMaterial = new THREE.MeshBasicMaterial({ color: 0xe6dec6, transparent: true, opacity: 0.6, depthWrite: false });
+  private flashInstances = new THREE.InstancedMesh(this.effectGeometry, this.effectMaterial, 96);
+  private dustInstances = new THREE.InstancedMesh(this.effectGeometry, this.dustMaterial, 96);
+  private ray = new THREE.Raycaster();
+  private pointer = new THREE.Vector2();
+  private pointerInside = false;
+  private vegetationPointer = new THREE.Vector2();
+  private vegetationPointerActive = false;
+  private vegetationPointerRevision = 0;
+  private vegetationRay = new THREE.Raycaster();
+  private previousVegetationRay = new THREE.Raycaster();
+  private previousVegetationPointer = new THREE.Vector2();
+  private hasVegetationSample = false;
+  private aim = new THREE.Vector3();
+  private movement = new THREE.Vector2();
+  private player = new THREE.Vector3(0, 2.85, 2.6);
+  private parallax = new THREE.Vector2();
+  private weaponRay = new THREE.Raycaster();
+  private weaponAim = new THREE.Vector3();
+  private weaponRotation = new THREE.Quaternion();
+  private gunClearanceRay = new THREE.Raycaster();
+  private gunClearancePoint = new THREE.Vector2();
+  private gunRetraction = 0;
+  private keys = new Set<string>();
+  private phase: Phase = "ready";
+  private weapon: WeaponId | null = null;
+  private disposed = false;
+  private paused = false;
+  private active = false;
+  private shooting = false;
+  private firingPointer: number | null = null;
+  private dragging = false;
+  private dragPointer: number | null = null;
+  private dragX = 0;
+  private dragY = 0;
+  private dragDistance = 0;
+  private lastShot = -10;
+
+
+  private equipStart = -10;
+  private toolDropStart = -1;
+  private toolDropIndex = 0;
+  private landscapeArrival = -1;
+  private recoil = 0;
+  private yaw = 0;
+  private pitch = -0.2;
+  private time = 0;
+  private lastTime = 0;
+  private frame = 0;
+  private raf = 0;
+  private fpsSamples: number[] = [];
+  private framesSinceHud = 0;
+  private escapeStart = 0;
+  private escapePath: THREE.CatmullRomCurve3 | null = null;
+  private escapeQuaternion = new THREE.Quaternion();
+  private autoDemolition: { start: number; step: number } | null = null;
+  private resizeObserver: ResizeObserver;
+  private cleanup: (() => void)[] = [];
+  private lastState = "";
+  private compact: boolean;
+  private reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+  constructor(private host: HTMLElement, private jobs: JobsSceneJob[], private callbacks: Callbacks, radioSource: string, presentation: "noticeboard" | "stars") {
+    this.compact = matchMedia("(pointer: coarse)").matches || host.clientWidth < 800;
+    this.camera.fov = this.compact ? 78 : 62;
+    this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false, powerPreference: "high-performance" });
+    this.radioSound = takeOfficeRadio(radioSource);
+    this.renderer.setPixelRatio(Math.min(devicePixelRatio, this.compact ? 1.5 : 1.75));
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1;
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
+    this.renderer.info.autoReset = false;
+    this.renderer.domElement.setAttribute("aria-label", "Interactive office. Drag loose items, or pick up a desk tool using the mouse, touch or keys 1 to 5. The iPhone shoots memes. The latte shoots its ice, then its straw, then the cup. Swing the bat at the copier. Select the radio with an empty hand to stop or play it, or smash it to stop the music. Right-click, press Q, or tap with two fingers to drop a tool.");
+    this.renderer.domElement.tabIndex = 0;
+    host.prepend(this.renderer.domElement);
+    this.scene.background = new THREE.Color(0xc6d2d1);
+    this.scene.fog = new THREE.Fog(0x9fc4df, 140, 700);
+    this.lighting = createBreakoutLighting(this.scene, this.resources, this.compact);
+    const pmrem = new THREE.PMREMGenerator(this.renderer), room = new RoomEnvironment();
+    const env = pmrem.fromScene(room, 0.04, .1, 100, { size: 64 }); this.scene.environment = env.texture; this.scene.environmentIntensity = .14; this.resources.push(env); room.dispose(); pmrem.dispose();
+    this.physics = new OfficeDestruction(this.scene, this.compact ? 48 : 80);
+    this.environment = buildEnvironment(this.scene, this.physics, this.resources, this.compact);
+    this.deskModel = new MatrixDeskModel(this.environment.office.layout.tableY, this.resources, matrixCityView());
+    this.resources.push(this.deskModel);
+    this.scene.add(this.deskModel.root);
+    this.phoneMemes = new PhoneMemes(this.scene, this.resources);
+    this.latte = new LatteCup(this.resources);
+    this.latteEffects = new LatteEffects(this.scene, this.resources, this.compact, this.latte);
+    this.lighting.attachFixtures(this.environment.fixtures);
+    this.player.set(0, 2.85, this.compact ? 4 : 2.6);
+    this.camera.position.copy(this.player); this.camera.rotation.order = "YXZ"; this.scene.add(this.camera);
+    this.weaponScene.environment = env.texture;
+    this.weaponScene.environmentIntensity = .35;
+    this.weaponScene.add(new THREE.HemisphereLight(0xfff2da, 0x45443b, .65));
+    const weaponLight = new THREE.DirectionalLight(0xfff2da, 1.7); weaponLight.position.set(-2, 4, 2); this.weaponScene.add(weaponLight);
+    this.weaponCamera.add(this.held); this.weaponScene.add(this.weaponCamera); this.held.visible = false;
+    this.hammer = new CursorHammer(this.scene, this.physics, this.resources, () => this.checkEscape());
+    this.resources.push(this.effectGeometry, this.effectMaterial, this.dustMaterial);
+    this.pigeon = new PigeonFlyby(this.scene, this.renderer, this.resources, terrainHeight, this.compileScene);
+    for (const batch of [this.flashInstances, this.dustInstances]) {
+      batch.count = 1; batch.setMatrixAt(0, new THREE.Matrix4().makeScale(0, 0, 0));
+      batch.instanceMatrix.setUsage(THREE.DynamicDrawUsage); batch.frustumCulled = false;
+      this.scene.add(batch); this.resources.push(batch);
+    }
+    this.equipment = new OfficeEquipment(this.scene, this.physics, this.resources, this.environment.office.layout.tableY, () => this.pauseRadio());
+    this.buildTools();
+    if (presentation === "stars") this.buildJobs();
+    else {
+      const z = LANDSCAPE_STAR_Z - 1.25;
+      this.board = new FieldNoticeboard(jobs, terrainHeight, z, LANDSCAPE_ARRIVAL_Z, this.resources);
+      this.environment.landscape.root.add(this.board.root);
+      this.board.root.visible = false;
+    }
+    this.bindEvents();
+    this.resizeObserver = new ResizeObserver(this.resize); this.resizeObserver.observe(host); this.resize();
+    this.raf = requestAnimationFrame(this.animate);
+    void this.prepare();
+    if (process.env.NODE_ENV === "development") {
+      (host as HTMLElement & { breakoutSnapshot?: () => unknown }).breakoutSnapshot = this.snapshot;
+    }
+  }
+
+  private buildTools() {
+    const hitGeometry = new THREE.BoxGeometry(0.78, 0.45, 0.9), hitMaterial = new THREE.MeshBasicMaterial({ visible: false }); this.resources.push(hitGeometry, hitMaterial);
+    WEAPONS.forEach((weapon) => {
+      if (weapon.id === "latte") {
+        const root = new THREE.Group(); root.name = "Iced latte";
+        root.position.copy(this.latteHome());
+        root.add(this.latte.art); this.scene.add(root);
+        const held = this.latte.art.clone(true); held.rotation.set(.12, .14, -.11); held.scale.setScalar(.86);
+        const hitShape = new THREE.CylinderGeometry(CUP.top + .018, CUP.bottom + .014, CUP.half * 2 + .02, 14);
+        this.resources.push(hitShape);
+        const hit = new THREE.Mesh(hitShape, hitMaterial); root.add(hit);
+        const body = this.physics.addProp(root, new THREE.Vector3(CUP.top, CUP.half, CUP.top), .46,
+          { topRadius: CUP.top, bottomRadius: CUP.bottom });
+        root.traverse(child => { child.userData.weapon = weapon.id; });
+        this.latteTool = { id: weapon.id, root, body, hit, home: root.position.clone(), height: CUP.half * 2 };
+        this.tools.push(this.latteTool); this.toolModels.set(weapon.id, held);
+        return;
+      }
+      if (weapon.id === "phone") {
+        const { root, body, held } = this.environment.office.phone;
+        const hit = new THREE.Mesh(hitGeometry, hitMaterial);
+        hit.scale.set(.275 / .78, .055 / .45, .465 / .9); root.add(hit);
+        root.traverse(child => { child.userData.weapon = "phone"; });
+        this.tools.push({ id: weapon.id, root, body, hit, home: root.position.clone(), height: .032 });
+        this.toolModels.set(weapon.id, held);
+        return;
+      }
+      const root = new THREE.Group();
+      root.position.copy(this.deskToolPosition(weapon.id));
+      const held = createWeapon(weapon.id, this.resources);
+      const art = held.clone(true); this.layOnDesk(art, weapon.id); root.add(art);
+      const hit = new THREE.Mesh(hitGeometry, hitMaterial); hit.userData.weapon = weapon.id; root.add(hit); this.scene.add(root);
+      this.tools.push({ id: weapon.id, root, hit, home: root.position.clone(), height: 0 });
+      this.toolModels.set(weapon.id, held);
+    });
+    for (const tool of this.tools) tool.hit.userData.pickupProxy = true;
+  }
+
+  private deskToolPosition(id: WeaponId) {
+    // Keep the gun's whole collider clear of the CRT so its entry drop cannot
+    // catch the monitor and kick sideways.
+    const placements = this.compact ? [[1.10, -2.12], [-.86, -2.12]] : [[1.10, -2.12], [-1.58, -.45]];
+    const bat = this.compact ? [-1.22, -.42] : [-1.48, -1.02];
+    const [x, z] = id === "bat" ? bat : placements[id === "hammer" ? 1 : 0];
+    return new THREE.Vector3(x, this.environment.office.layout.tableY + .025, z);
+  }
+
+  private latteHome() {
+    // The gap beside the CRT leaves both the hammer and speaker cones exposed in portrait.
+    return new THREE.Vector3(this.compact ? .84 : -.68,
+      this.environment.office.layout.tableY + CUP.half + .006, this.compact ? -1.79 : -1.25);
+  }
+
+  private layOnDesk(model: THREE.Group, id: WeaponId) {
+    model.rotation.order = "YXZ";
+    if (isMeleeTool(id)) model.rotation.set(Math.PI / 2, id === "bat" ? 1.31 : .08, 0);
+    else model.rotation.set(0, Math.PI / 2 + .15, id === "pistol" ? .4 : .9);
+    model.scale.setScalar(id === "pistol" ? 1.2 : id === "bat" ? 1 : .78);
+    const bounds = new THREE.Box3().setFromObject(model);
+    model.position.x -= (bounds.min.x + bounds.max.x) / 2;
+    model.position.y -= bounds.min.y;
+    model.position.z -= (bounds.min.z + bounds.max.z) / 2;
+  }
+
+  private addToolPhysics() {
+    this.tools.forEach(tool => {
+      if (tool.body) return;
+      tool.root.position.copy(this.deskToolPosition(tool.id));
+      const art = tool.root.children.find(child => child !== tool.hit)!;
+      art.updateWorldMatrix(true, true);
+      const bounds = new THREE.Box3().setFromObject(art), size = bounds.getSize(new THREE.Vector3());
+      const center = tool.root.worldToLocal(bounds.getCenter(new THREE.Vector3()));
+      // Give the display a centred rigid body while keeping its feet exactly
+      // on the tabletop. The pickup proxy follows the same physical transform.
+      art.position.sub(center); tool.root.position.add(center);
+      tool.height = size.y;
+      tool.hit.position.set(0, 0, 0);
+      tool.hit.scale.set(Math.max(.18, size.x) / .78, Math.max(.12, size.y) / .45, Math.max(.18, size.z) / .9);
+      tool.home.copy(tool.root.position);
+      tool.body = this.physics.addProp(tool.root, size.multiplyScalar(.5).max(new THREE.Vector3(.025, .025, .025)), tool.id === "hammer" ? 2.3 : .9,
+        isMeleeTool(tool.id) ? hammerColliderParts(art) : undefined);
+      tool.root.traverse(child => { child.userData.weapon = tool.id; });
+    });
+  }
+
+  private resetToolPositions(untouchedOnly = false) {
+    this.tools.forEach(tool => {
+      if (tool.id === "phone") tool.home.z = this.compact ? -.89 : .38;
+      else if (tool.id === "latte") tool.home.copy(this.latteHome());
+      else {
+        tool.home.copy(this.deskToolPosition(tool.id));
+        tool.home.y += tool.height / 2;
+      }
+      if (untouchedOnly && tool.pickedUp) return;
+      if (tool.body) this.physics.moveProp(tool.body, tool.home, true);
+      else tool.root.position.copy(tool.home);
+    });
+  }
+
+  private beginToolDrop() {
+    this.toolDropStart = this.reducedMotion ? -1 : this.time + .28;
+    this.toolDropIndex = 0;
+    for (const tool of this.tools) tool.pickedUp = false;
+    this.latteTool.root.traverse(part => { part.userData.weapon = "latte"; });
+    this.computerDropPending = !this.reducedMotion && !!this.computer;
+    if (this.reducedMotion) return;
+    if (this.computer) this.physics.setPropEnabled(this.computer.body, false);
+    for (const tool of this.tools) if (tool.body) this.physics.setPropEnabled(tool.body, false);
+  }
+
+  private updateToolDrop() {
+    if (this.toolDropStart < 0) return;
+    if (this.computerDropPending && this.computer && this.time >= this.toolDropStart) {
+      this.computerDropPending = false;
+      this.physics.setPropEnabled(this.computer.body, true);
+      this.physics.moveProp(this.computer.body, this.computer.home.clone().add(new THREE.Vector3(0, .55, 0)));
+    }
+    while (this.toolDropIndex < this.tools.length && this.time >= this.toolDropStart + (this.toolDropIndex + 1) * .12) {
+      const tool = this.tools[this.toolDropIndex++];
+      if (tool.body && !tool.pickedUp) {
+        this.physics.setPropEnabled(tool.body, true);
+        this.physics.moveProp(tool.body, tool.home.clone().add(new THREE.Vector3(0, .55, 0)));
+      }
+    }
+    if (this.toolDropIndex === this.tools.length) this.toolDropStart = -1;
+  }
+
+  private async loadPistol() {
+    try {
+      const model = await new GLTFLoader().loadAsync("/models/jobs-breakout/pistol.glb");
+      if (this.disposed) { this.disposeObject(model.scene); return; }
+      // Track the source once: the display and held copies share these resources.
+      model.scene.traverse(child => {
+        if (!(child instanceof THREE.Mesh)) return;
+        this.resources.push(child.geometry);
+        for (const m of Array.isArray(child.material) ? child.material : [child.material]) {
+          this.resources.push(m); Object.values(m).forEach(v => { if (v instanceof THREE.Texture) this.resources.push(v); });
+        }
+      });
+      const template = fitPortfolioPistol(model.scene, this.resources);
+      const tool = this.tools[0], old = tool.root.children[0]; tool.root.remove(old);
+      const deskModel = createWeapon("pistol", this.resources, template); this.layOnDesk(deskModel, "pistol"); tool.root.add(deskModel);
+      const heldModel = createWeapon("pistol", this.resources, template); this.toolModels.set("pistol", heldModel);
+      if (this.weapon === "pistol") { this.held.clear(); this.held.add(heldModel); }
+    } catch { /* The geometric pistol remains usable if a model download fails. */ }
+  }
+
+  private async loadHammer() {
+    try {
+      const model = await new GLTFLoader().loadAsync("/models/jobs-breakout/workshop-claw-hammer.glb");
+      if (this.disposed) { this.disposeObject(model.scene); return; }
+      // The static textured asset is shared by its desk, pickup and cursor
+      // copies. The existing procedural version remains the loading fallback.
+      const owned = new Set<Resource>();
+      model.scene.traverse(object => {
+        if (!(object instanceof THREE.Mesh)) return;
+        owned.add(object.geometry);
+        for (const material of Array.isArray(object.material) ? object.material : [object.material]) {
+          owned.add(material);
+          for (const value of Object.values(material)) if (value instanceof THREE.Texture) owned.add(value);
+        }
+      });
+      this.resources.push(...owned);
+      const tool = this.tools.find(item => item.id === "hammer")!;
+      const previous = tool.root.children.find(child => child !== tool.hit); if (previous) tool.root.remove(previous);
+      const deskModel = createWeapon("hammer", this.resources, model.scene); this.layOnDesk(deskModel, "hammer"); tool.root.add(deskModel);
+      this.toolModels.set("hammer", createWeapon("hammer", this.resources, model.scene));
+      this.hammer.setModel(model.scene);
+    } catch { /* Keep the usable procedural hammer if the asset is unavailable. */ }
+  }
+
+  private async loadComputer() {
+    const model = await new GLTFLoader().loadAsync("/desktop-flow/stack-toy/computer.glb");
+    if (this.disposed) { this.disposeObject(model.scene); return; }
+    this.computer = new OfficeMonitor(model.scene, this.environment.computerMount, this.environment.office.layout, this.physics, this.resources);
+  }
+
+  private compileScene = (scene: THREE.Object3D, camera: THREE.Camera, target?: THREE.Scene) => {
+    const pending = this.renderer.compileAsync(scene, camera, target);
+    this.shaderWarmups.add(pending);
+    void pending.then(() => this.shaderWarmups.delete(pending), () => this.shaderWarmups.delete(pending));
+    return pending;
+  };
+
+  private async warmLandscapePrograms() {
+    if (this.disposed) return;
+    const landscape = this.environment.landscape.root;
+    if (this.board) this.board.root.visible = true;
+    // The exposed doorway sees these surfaces under office lights first.
+    const officePrograms = this.compileScene(landscape, this.camera, this.scene);
+    if (this.board) this.board.root.visible = this.physics.exteriorOpen || this.phase === "landscape" || this.phase === "escaping";
+    await officePrograms;
+    if (this.disposed) return;
+    this.lighting.update(LANDSCAPE_ARRIVAL_Z);
+    try {
+      // compileAsync submits the programs synchronously, then polls the GPU.
+      // Restore the actual lights before the next visible frame.
+      if (this.board) this.board.root.visible = true;
+      return this.compileScene(landscape, this.camera, this.scene);
+    } finally {
+      if (this.board) this.board.root.visible = this.physics.exteriorOpen || this.phase === "landscape" || this.phase === "escaping";
+      this.lighting.update(this.camera.position.z, this.physics.broken, this.physics.shadowsMoving);
+    }
+  }
+
+  private async prepare() {
+    try {
+      const city = matrixCityView();
+      if (this.callbacks.entry().view === "office" && !this.reducedMotion && matrixOfficeWaiting() && city) {
+        this.entryPaint = new MatrixOfficePaint(this.renderer, this.deskModel.root.position, city);
+      }
+      await Promise.all([
+        this.deskModel.ready, this.environment.office.ready, this.phoneMemes.ready, this.loadComputer(), this.loadPistol(), this.loadHammer(), this.environment.landscape.ready,
+        this.entryPaint && this.compileScene(this.entryPaint.scene, this.entryPaint.camera),
+      ]);
+      if (this.disposed) return;
+      if (this.deskModel.root.visible) this.physics.addProp(this.deskModel.root, this.deskModel.half, .95);
+      this.addToolPhysics();
+      const entry = this.callbacks.entry();
+      if (this.board && entry.view !== "office") {
+        this.restoreBoardLocation(entry);
+        this.renderer.autoClear = true;
+        this.renderer.render(this.scene, this.camera);
+        this.callbacks.ready();
+        return;
+      }
+      if (this.entryPaint) {
+        this.environment.landscape.update(0, false);
+        this.starGroup.visible = false;
+        this.lighting.update(this.camera.position.z);
+        await this.entryPaint.warmRoom(this.renderer, this.scene, this.camera, this.compileScene, "travel");
+        if (this.disposed) return;
+      }
+      // Direct entry warms both environments. During Matrix travel only the
+      // room is visible, so the landscape can compile once the camera lands.
+      this.environment.landscape.update(0, !this.entryPaint);
+      if (this.board) this.board.root.visible = !this.entryPaint;
+      this.hammer.setActive(true);
+      this.held.visible = true;
+      this.toolModels.forEach(model => this.held.add(model));
+      this.physics.setFracturePrewarm(true);
+      this.lighting.update(this.camera.position.z);
+      await Promise.all([
+        this.entryPaint
+          ? this.entryPaint.warmRoom(this.renderer, this.scene, this.camera, this.compileScene, "office")
+          : this.compileScene(this.scene, this.camera),
+        this.compileScene(this.weaponScene, this.weaponCamera),
+        this.entryPaint && this.compileScene(this.deskModel.stage, this.deskModel.camera),
+      ]);
+      if (this.disposed) return;
+      // compileAsync does not allocate shadow targets or submit the driver's
+      // first draw. One small tile uploads the same geometry and textures
+      // without shading a whole landscape that no one can see yet.
+      const renderer = this.renderer;
+      const originalScissor = renderer.getScissor(new THREE.Vector4());
+      const originalScissorTest = renderer.getScissorTest();
+      const warmFrame = (scene: THREE.Scene, camera: THREE.Camera) => {
+        renderer.setScissor(0, 0, 32, 32);
+        renderer.setScissorTest(true);
+        try { renderer.render(scene, camera); }
+        finally { renderer.setScissor(originalScissor); renderer.setScissorTest(originalScissorTest); }
+      };
+      if (this.entryPaint) {
+        this.landscapeWarmupPending = true;
+      } else {
+        const outdoorCamera = this.camera.clone();
+        outdoorCamera.position.set(0, 3.25, -5.8);
+        outdoorCamera.lookAt(0, terrainHeight(0, LANDSCAPE_STAR_Z) + 2.8, LANDSCAPE_STAR_Z);
+        this.lighting.update(-7);
+        this.renderer.autoClear = true;
+        warmFrame(this.scene, outdoorCamera);
+        this.lighting.update(LANDSCAPE_ARRIVAL_Z);
+        await this.compileScene(this.environment.landscape.root, this.camera, this.scene);
+        if (this.disposed) return;
+        outdoorCamera.position.set(0, terrainHeight(0, LANDSCAPE_ARRIVAL_Z) + LANDSCAPE_EYE_HEIGHT, LANDSCAPE_ARRIVAL_Z);
+        outdoorCamera.lookAt(0, terrainHeight(0, LANDSCAPE_STAR_Z) + 2.8, LANDSCAPE_STAR_Z);
+        warmFrame(this.scene, outdoorCamera);
+        this.lighting.update(this.camera.position.z);
+      }
+      if (!this.disposed) {
+        // The canvas remains behind the loading veil. Submit one real draw so
+        // fracture buffers and textures upload before a player's first hit.
+        this.renderer.autoClear = true;
+        warmFrame(this.scene, this.camera);
+        this.renderer.autoClear = false; this.renderer.clearDepth();
+        warmFrame(this.weaponScene, this.weaponCamera);
+        this.physics.setFracturePrewarm(false);
+        this.held.clear(); this.held.visible = false; this.hammer.setActive(false);
+        this.syncEffects();
+        this.beginToolDrop();
+        this.environment.landscape.update(0, false);
+        if (this.board) this.board.root.visible = false;
+        this.lighting.invalidate();
+        this.lighting.update(this.camera.position.z, this.physics.broken, true);
+        this.camera.rotation.set(this.pitch, this.yaw, 0);
+        // Reveal only the ordinary office, never the hidden compilation frame.
+        this.renderer.autoClear = true;
+        if (this.entryPaint && matrixOfficeWaiting()) {
+          this.entryPaint.draw(this.renderer, this.scene, this.deskModel.entryCamera(0, this.camera), 0, this.deskModel);
+          this.entryPaint.markFirstFrame(this.renderer);
+        } else {
+          this.entryPaint?.dispose(); this.entryPaint = undefined;
+          this.renderer.render(this.scene, this.camera);
+        }
+        const latest = this.callbacks.entry();
+        if (this.board && latest.view !== "office") this.restoreBoardLocation(latest);
+        else this.start();
+        this.callbacks.ready();
+      }
+    } catch { if (!this.disposed) this.callbacks.error(); }
+  }
+
+  private jobHome(index: number, count = this.jobs.length) {
+    const x = (index - (count - 1) / 2) * 5, z = LANDSCAPE_STAR_Z - (index % 2) * 2;
+    const portrait = this.compact && this.host.clientWidth < this.host.clientHeight * .85;
+    // Three full-size stars need a second row in portrait so their labels
+    // remain separate. Keep the desktop spread and the existing single role.
+    const lift = portrait && count === 3 && index === 1 ? 3.2 : 0;
+    return new THREE.Vector3(x, terrainHeight(x, z) + 2.7 + lift, z);
+  }
+
+  private buildJobs() {
+    this.scene.add(this.starGroup);
+    const geometry = createStarGeometry(); this.resources.push(geometry);
+    const glowTexture = createBreakoutStarGlowTexture(); this.resources.push(glowTexture);
+    this.jobs.forEach((job, i) => {
+      const color = resolveJobStarColor(job.starColor);
+      const material = new THREE.MeshBasicMaterial({ color, side: THREE.DoubleSide, toneMapped: false }); this.resources.push(material);
+      const mesh = new THREE.Mesh(geometry, material); mesh.scale.setScalar(1.8);
+      mesh.position.copy(this.jobHome(i)); mesh.userData.job = job;
+      const glowMaterial = createBreakoutStarGlowMaterial(glowTexture, color);
+      this.resources.push(glowMaterial);
+      const glow = new THREE.Sprite(glowMaterial); glow.scale.setScalar(mesh.scale.x * STAR_GLOW.scale);
+      this.starGroup.add(mesh, glow); this.stars.push({ mesh, glow, job, home: mesh.position.clone(), origin: mesh.position.clone(), velocity: new THREE.Vector3(), outsideTime: 0, recovering: false, label: null, included: true, layoutIndex: i, reveal: 1, hover: 0, baseColor: material.color.clone() });
+    });
+  }
+
+  private resize = () => {
+    this.finishCorpseDrag(false); this.pigeon.resetContacts();
+    const { clientWidth: width, clientHeight: height } = this.host;
+    if (!width || !height || this.disposed) return;
+    const touch = matchMedia("(pointer: coarse)").matches;
+    const compact = touch || width < 800;
+    if (compact !== this.compact) {
+      this.compact = compact;
+      this.camera.fov = this.phase === "landscape" ? 60 : compact ? 78 : 62;
+      if (this.phase === "ready" || (this.phase === "office" && !this.weapon && !this.physics.broken)) this.player.set(0, 2.85, compact ? 4 : 2.6);
+      if (!this.physics.broken) this.resetToolPositions(true);
+    }
+    // A high-DPI tablet can otherwise render three times the pixels of a phone.
+    // Keep phone detail while bounding the cost of lit, shadowed larger screens.
+    const ratio = Math.min(devicePixelRatio, compact ? 1.5 : 1.75, Math.sqrt((compact ? 1_400_000 : 3_000_000) / (width * height)));
+    if (this.renderer.getPixelRatio() !== ratio) this.renderer.setPixelRatio(ratio);
+    this.camera.aspect = width / height; this.camera.updateProjectionMatrix(); this.renderer.setSize(width, height, false);
+    this.board?.resize(width, height, 60, touch);
+    this.weaponCamera.aspect = width / height; this.weaponCamera.fov = this.compact ? 65 : 55; this.weaponCamera.updateProjectionMatrix();
+    this.refreshJobLayout();
+    this.stars.forEach(star => {
+      if (this.jobLayout === "free" && !this.viewTravel && star.included) star.mesh.position.copy(star.home);
+      star.velocity.set(0, 0, 0);
+    });
+    if (this.phase === "landscape" && this.jobLayout === "free" && !this.viewTravel) {
+      this.finishStarDrag(false); this.finishCorpseDrag(false);
+      this.stars.forEach(star => {
+        this.constrainStar(star.mesh.position); star.velocity.set(0, 0, 0);
+        star.home.copy(star.origin); this.constrainStar(star.home);
+        star.outsideTime = 0; star.recovering = false;
+      });
+    }
+  };
+
+  private listen(target: EventTarget, type: string, listener: EventListener, options?: AddEventListenerOptions) {
+    target.addEventListener(type, listener, options); this.cleanup.push(() => target.removeEventListener(type, listener, options));
+  }
+
+  private updatePointer(event: Pick<PointerEvent, "clientX" | "clientY">) {
+    if (document.pointerLockElement === this.renderer.domElement) { this.pointer.set(0, 0); return; }
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    this.pointer.set((event.clientX - rect.left) / rect.width * 2 - 1, -(event.clientY - rect.top) / rect.height * 2 + 1);
+    this.host.style.setProperty("--aim-x", `${(this.pointer.x + 1) * 50}%`);
+    this.host.style.setProperty("--aim-y", `${(1 - this.pointer.y) * 50}%`);
+  }
+
+  private updateVegetationPointer(event: PointerEvent) {
+    const canvas = this.renderer.domElement;
+    const overCanvas = event.target === canvas || canvas.hasPointerCapture(event.pointerId);
+    const wasActive = this.vegetationPointerActive;
+    this.vegetationPointerActive = this.phase === "landscape" && overCanvas && !this.boardOpen && !this.starDrag && !this.pigeon.isCorpseDragging && !document.pointerLockElement;
+    if (!this.vegetationPointerActive) return;
+    const rect = canvas.getBoundingClientRect();
+    const x = (event.clientX - rect.left) / rect.width * 2 - 1, y = 1 - (event.clientY - rect.top) / rect.height * 2;
+    if (!wasActive || Math.abs(x - this.vegetationPointer.x) + Math.abs(y - this.vegetationPointer.y) > 1e-7) this.vegetationPointerRevision++;
+    this.vegetationPointer.set(x, y);
+    this.vegetationPointerActive = Math.abs(this.vegetationPointer.x) <= 1 && Math.abs(this.vegetationPointer.y) <= 1;
+  }
+
+  private constrainStar(position: THREE.Vector3, scale = 1.8, ground = true) {
+    this.camera.updateMatrixWorld();
+    const projected = position.clone().project(this.camera);
+    const right = new THREE.Vector3(.6 * scale, 0, 0).applyQuaternion(this.camera.quaternion).add(position).project(this.camera);
+    const bobMargin = this.reducedMotion ? 0 : .2 * scale;
+    const up = new THREE.Vector3(0, 1.12 / 1.8 * scale + bobMargin, 0).applyQuaternion(this.camera.quaternion).add(position).project(this.camera);
+    const radiusX = Math.abs(right.x - projected.x), radiusY = Math.abs(up.y - projected.y);
+    const edgeX = Math.max(.08, 1 - radiusX - .06);
+    projected.x = THREE.MathUtils.clamp(projected.x, -edgeX, edgeX);
+    projected.y = THREE.MathUtils.clamp(projected.y, -1 + radiusY + 170 / this.host.clientHeight, 1 - radiusY - 180 / this.host.clientHeight);
+    position.copy(projected.unproject(this.camera));
+    if (ground) position.y = Math.max(position.y, terrainHeight(position.x, position.z) + 1.15 + bobMargin);
+  }
+
+  private beginStarDrag(event: PointerEvent) {
+    if (this.phase !== "landscape" || document.pointerLockElement || (event.pointerType !== "touch" && event.button !== 0)) return false;
+    this.targetRay();
+    const hit = this.ray.intersectObjects(this.stars.filter(star => star.included).map(star => star.mesh), false)[0];
+    const star = this.stars.find(item => item.mesh === hit?.object);
+    if (!star) return false;
+    const plane = new THREE.Plane().setFromNormalAndCoplanarPoint(this.camera.getWorldDirection(new THREE.Vector3()), star.mesh.position);
+    const point = this.ray.ray.intersectPlane(plane, new THREE.Vector3());
+    if (!point) return false;
+    star.velocity.set(0, 0, 0); star.outsideTime = 0; star.recovering = false;
+    this.starDrag = { star, pointerId: event.pointerId, x: event.clientX, y: event.clientY, threshold: event.pointerType === "touch" ? 10 : 6, moved: false, plane, offset: star.mesh.position.clone().sub(point), sampleTime: performance.now() };
+    this.renderer.domElement.setPointerCapture(event.pointerId);
+    this.renderer.domElement.style.cursor = "grabbing";
+    event.preventDefault();
+    return true;
+  }
+
+  private moveStarDrag(event: PointerEvent) {
+    const drag = this.starDrag;
+    if (!drag || event.pointerId !== drag.pointerId) return;
+    if (Math.hypot(event.clientX - drag.x, event.clientY - drag.y) >= drag.threshold) drag.moved = true;
+    if (!drag.moved) return;
+    this.updatePointer(event); this.targetRay();
+    const point = this.ray.ray.intersectPlane(drag.plane, new THREE.Vector3());
+    if (!point) return;
+    point.add(drag.offset); this.constrainStar(point, drag.star.mesh.scale.x, this.jobLayout === "free");
+    // Sample real movement only: pointerup often repeats the final coordinates.
+    // It must not erase the velocity just before the throw.
+    if (point.distanceToSquared(drag.star.mesh.position) > .000001) {
+      const now = performance.now();
+      drag.star.velocity.copy(point).sub(drag.star.mesh.position).divideScalar(Math.max(.016, (now - drag.sampleTime) / 1000));
+      drag.sampleTime = now;
+      drag.star.mesh.position.copy(point);
+    }
+    event.preventDefault();
+  }
+
+  private finishStarDrag(open: boolean) {
+    const drag = this.starDrag; if (!drag) return;
+    this.starDrag = null;
+    if (open && drag.moved && performance.now() - drag.sampleTime < 120) {
+      drag.star.velocity.multiplyScalar(1.18);
+      // Match the office release, including the smaller touch throw limit.
+      drag.star.velocity.clampLength(0, this.compact ? 12 : 22);
+    } else drag.star.velocity.set(0, 0, 0);
+    const canvas = this.renderer.domElement;
+    if (canvas.hasPointerCapture(drag.pointerId)) canvas.releasePointerCapture(drag.pointerId);
+    this.updateCursor();
+    if (open && !drag.moved && this.active && !this.paused && this.phase === "landscape") this.openJob(drag.star.job);
+  }
+
+  private beginCorpseDrag(event: PointerEvent) {
+    if (this.phase !== "landscape" || document.pointerLockElement || (event.pointerType !== "touch" && event.button !== 0)) return false;
+    this.targetRay();
+    const id = this.pigeon.hitCorpse(this.ray);
+    if (id === null || !this.pigeon.beginCorpseDrag(id, this.ray, this.camera)) return false;
+    this.corpsePointer = event.pointerId;
+    this.renderer.domElement.setPointerCapture(event.pointerId);
+    this.vegetationPointerActive = false;
+    this.updateCursor(); event.preventDefault();
+    return true;
+  }
+
+  private moveCorpseDrag(event: PointerEvent) {
+    if (event.pointerId !== this.corpsePointer) return;
+    this.updatePointer(event); this.targetRay(); this.pigeon.moveCorpseDrag(this.ray);
+    event.preventDefault();
+  }
+
+  private finishCorpseDrag(throwIt: boolean) {
+    const pointerId = this.corpsePointer;
+    this.corpsePointer = null;
+    this.pigeon.endCorpseDrag(throwIt);
+    const canvas = this.renderer.domElement;
+    if (pointerId !== null && canvas.hasPointerCapture(pointerId)) canvas.releasePointerCapture(pointerId);
+  }
+
+  private updateStarMotion(star: JobStar, index: number, dt: number) {
+    const slot = this.gridSlots[star.layoutIndex];
+    star.reveal = this.reducedMotion ? Number(star.included) : THREE.MathUtils.damp(star.reveal, Number(star.included), 12, dt);
+    star.mesh.visible = star.glow.visible = star.reveal > .005;
+    const unitsPerPixel = 12 * Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2)) / this.host.clientHeight;
+    const groundSlot = this.jobLayout === "overhead" ? this.overhead.slots[star.layoutIndex] : null;
+    const targetScale = (groundSlot?.scale ?? (this.jobLayout === "grid" && slot ? slot.size * unitsPerPixel / 1.07 : 1.8)) * star.reveal;
+    const start = this.viewTravel?.stars[index];
+    star.mesh.scale.setScalar(start ? THREE.MathUtils.lerp(start.scale, targetScale, this.viewBlend) :
+      this.reducedMotion || groundSlot ? targetScale : THREE.MathUtils.damp(star.mesh.scale.x, targetScale, 8, dt));
+    if (!star.included) return;
+    if (this.starDrag?.star === star) return;
+    const position = star.mesh.position, velocity = star.velocity;
+    if (groundSlot) {
+      if (start) position.lerpVectors(start.position, groundSlot.position, this.viewBlend);
+      else position.copy(groundSlot.position);
+      return;
+    }
+    if (this.jobLayout === "grid" && slot && this.phase === "landscape") {
+      // A camera-aligned plane keeps all four columns readable after a pan or
+      // resize. The stars remain 3D, clickable and draggable over the meadow.
+      this.gridTarget.set((slot.x - this.host.clientWidth / 2) * unitsPerPixel,
+        (this.host.clientHeight / 2 - slot.y) * unitsPerPixel, -6).applyMatrix4(this.camera.matrixWorld);
+      if (start) position.lerpVectors(start.position, this.gridTarget, this.viewBlend);
+      else if (this.reducedMotion) position.copy(this.gridTarget);
+      else {
+        velocity.multiplyScalar(Math.exp(-8 * dt));
+        position.addScaledVector(velocity, dt).lerp(this.gridTarget, 1 - Math.exp(-7 * dt));
+      }
+      return;
+    }
+    const bob = this.reducedMotion ? 0 : Math.sin(this.time * 1.15 + index) * .1;
+    if (this.phase !== "landscape") { position.y = star.home.y + bob; return; }
+    if (start) {
+      this.gridTarget.copy(star.home); this.gridTarget.y += bob;
+      position.lerpVectors(start.position, this.gridTarget, this.viewBlend);
+      return;
+    }
+    // A touch swipe can turn the camera away from the original home. As in
+    // the office, recover into the current view rather than an unseen spot.
+    const home = star.home.clone(), homeProjection = home.clone().project(this.camera);
+    if (homeProjection.z < -1 || homeProjection.z > 1) {
+      home.copy(this.camera.getWorldDirection(new THREE.Vector3())).multiplyScalar(10).add(this.camera.position);
+    }
+    this.constrainStar(home);
+    const targetY = home.y + bob;
+    const safe = position.clone(); this.constrainStar(safe);
+    const projected = position.clone().project(this.camera);
+    const outside = safe.distanceToSquared(position) > .0025 || projected.z > 1 || projected.z < -1;
+    star.outsideTime = outside ? star.outsideTime + dt : 0;
+    if (star.outsideTime > .32) star.recovering = true;
+    // Same vertical spring and free drift as the original office. A thrown
+    // star keeps its original home so it can always return from the edges.
+    const steps = Math.max(1, Math.ceil(dt * 60)), step = dt / steps;
+    for (let i = 0; i < steps; i++) {
+      if (star.recovering) {
+        const returnTarget = home.clone(); returnTarget.y = targetY;
+        const acceleration = returnTarget.sub(position).multiplyScalar(12).addScaledVector(velocity, -(this.compact ? 5.8 : 3.4));
+        velocity.addScaledVector(acceleration, step);
+      } else velocity.y += ((targetY - position.y) * 5.2 - velocity.y * 1.55) * step;
+      velocity.multiplyScalar(Math.pow(.88, step));
+      position.addScaledVector(velocity, step);
+      const floor = terrainHeight(position.x, position.z) + 1.15;
+      if (position.y < floor) { position.y = floor; velocity.y = Math.abs(velocity.y) * .35; }
+    }
+    if (star.outsideTime > 2) {
+      position.lerp(home, 1 - Math.exp(-dt * 5));
+      velocity.multiplyScalar(Math.exp(-dt * 8));
+    }
+    if (star.recovering && Math.hypot(position.x - home.x, position.z - home.z) < .03 && Math.hypot(velocity.x, velocity.z) < .05 && Math.abs(position.y - targetY) < .3) {
+      // Finish the return before restoring free drift. Even a small leftover
+      // horizontal velocity otherwise carries a filtered job metres away.
+      star.recovering = false; velocity.x = 0; velocity.z = 0;
+    }
+  }
+
+  private endLookDrag() {
+    const pointerId = this.dragPointer;
+    this.dragging = false; this.dragPointer = null; this.dragDistance = 0;
+    const canvas = this.renderer.domElement;
+    if (pointerId !== null && canvas.hasPointerCapture(pointerId)) canvas.releasePointerCapture(pointerId);
+  }
+
+  private resumeOfficeMedia() {
+    if (this.phase !== "office" || this.paused || this.disposed || document.hidden || this.autoDemolition) return;
+    this.computer?.play();
+    if (!this.equipment.radioIntact || this.radioManuallyPaused || this.radioSound.error || !this.radioSound.paused) return;
+    // A direct visit can require a gesture. Input retries the same recording.
+    void this.radioSound.play().catch(() => {});
+  }
+
+  private pauseOfficeMedia() {
+    this.computer?.pause();
+    this.pauseRadio();
+  }
+
+  private pauseRadio() {
+    this.radioSound.pause();
+    this.radioPlaying = false;
+    this.equipment.updateRadioWaves(false, 0);
+  }
+
+  private tuneRadio() {
+    this.radioManuallyPaused = !this.radioManuallyPaused;
+    if (this.radioManuallyPaused) this.pauseRadio();
+    else this.resumeOfficeMedia();
+  }
+
+  private beginOfficeGrab(event: PointerEvent) {
+    if (this.phase !== "office" || this.autoDemolition || this.weapon || event.button !== 0) return false;
+    const hit = this.pickOfficeItem();
+    if (!hit || hit.object.userData.weapon || this.equipment.isRadio(hit.object) || !this.physics.beginGrab(hit.object, hit.point)) return false;
+    this.officeGrab = {
+      pointerId: event.pointerId, x: event.clientX, y: event.clientY, distance: hit.distance,
+      carryDistance: Math.max(.6, hit.distance - Math.min(1.35, hit.distance * .2)), moved: false,
+    };
+    this.renderer.domElement.setPointerCapture(event.pointerId);
+    this.updateCursor(); event.preventDefault(); return true;
+  }
+
+  private finishOfficeGrab() {
+    if (!this.officeGrab) return;
+    const id = this.officeGrab.pointerId;
+    this.officeGrab = null; this.physics.endGrab();
+    const canvas = this.renderer.domElement;
+    if (canvas.hasPointerCapture(id)) canvas.releasePointerCapture(id);
+    this.updateCursor();
+  }
+
+  private bindEvents() {
+    this.listen(this.radioSound, "playing", () => {
+      this.radioPlaying = !this.radioSound.paused && !this.radioManuallyPaused && this.equipment.radioIntact;
+    });
+    for (const event of ["pause", "waiting", "seeking", "ended", "emptied", "error"]) {
+      this.listen(this.radioSound, event, () => { this.radioPlaying = false; this.equipment.updateRadioWaves(false, 0); });
+    }
+    const canvas = this.renderer.domElement;
+    this.listen(canvas, "contextmenu", e => {
+      e.preventDefault();
+      // A second mouse button does not dispatch pointerdown while the first
+      // is held. Also release here so right-click works during firing/swinging.
+      if (this.phase === "office" && this.weapon) this.dropTool();
+    });
+    this.listen(this.host, "pointerover", ((event: PointerEvent) => {
+      if (event.pointerType === "touch") return;
+      this.labelHover = this.stars.find(star => star.included && star.label === event.target) ?? null;
+      this.updateCursor();
+    }) as EventListener);
+    this.listen(this.host, "pointerout", ((event: PointerEvent) => {
+      if (this.labelHover?.label === event.target) { this.labelHover = null; this.updateCursor(); }
+    }) as EventListener);
+    this.listen(canvas, "pointerleave", () => { this.vegetationPointerActive = false; this.pointerInside = false; this.updateCursor(); });
+    this.listen(canvas, "pointerleave", ((event: PointerEvent) => {
+      // The job card is part of this view: crossing onto it should not recenter
+      // the camera before the next pointer move over its text or buttons.
+      const overJob = this.phase === "landscape" && event.relatedTarget instanceof Element && event.relatedTarget.closest("[data-active-job]");
+      if (!overJob && event.pointerType !== "touch" && !this.dragging && !this.starDrag && !this.pigeon.isCorpseDragging && !document.pointerLockElement) {
+        this.pointer.set(0, 0); this.host.style.setProperty("--aim-x", "50%"); this.host.style.setProperty("--aim-y", "50%");
+      }
+    }) as EventListener);
+    this.listen(canvas, "pointerdown", ((e: PointerEvent) => {
+      if (e.pointerType === "touch" && !e.isPrimary && this.phase === "office" && this.weapon && !this.paused) {
+        this.endLookDrag(); this.dropTool(); e.preventDefault(); return;
+      }
+      // A mouse pointerdown starts a new button sequence. An interrupted look
+      // gesture must not swallow this click if its release never reached us.
+      if (e.pointerType !== "touch" && this.dragging) this.endLookDrag();
+      if (!this.active || this.paused || this.phase === "escaping" || this.starDrag || this.pigeon.isCorpseDragging || this.dragging || this.officeGrab) return;
+      if (e.button === 2 && this.phase === "office" && this.weapon) {
+        e.preventDefault(); this.dropTool(); return;
+      }
+      this.pointerInside = true; this.updatePointer(e); canvas.focus({ preventScroll: true });
+      this.updateVegetationPointer(e);
+      // Let the native scroller distinguish a pan from a tap, including when
+      // a gesture starts directly on a star.
+      if (this.jobLayout === "overhead" || this.boardOpen || this.viewTravel) return;
+      if (e.button === 0 && e.pointerType !== "touch") this.resumeOfficeMedia();
+      if (this.beginStarDrag(e) || this.beginCorpseDrag(e) || this.beginOfficeGrab(e)) return;
+      if (e.pointerType === "touch" && isMeleeTool(this.weapon) && this.phase === "office") {
+        // A held hammer follows the finger just as it follows the desktop
+        // cursor. Keep picking the other desk tool available on touch too.
+        this.interact(true);
+        if (isMeleeTool(this.weapon)) {
+          this.shooting = true; this.firingPointer = e.pointerId;
+          canvas.setPointerCapture(e.pointerId); this.hammer.swing(this.ray); e.preventDefault(); return;
+        }
+      }
+      if (e.pointerType === "touch" || e.button === 2) {
+        this.dragging = true; this.dragPointer = e.pointerId; this.dragX = e.clientX; this.dragY = e.clientY; this.dragDistance = 0; canvas.setPointerCapture(e.pointerId); return;
+      }
+      if (e.button === 0) {
+        const equipped = this.weapon;
+        this.interact();
+        // Picking a tool up is one action; it must not also fire it.
+        if (this.phase === "office" && this.weapon && equipped === this.weapon) { this.shooting = true; this.firingPointer = e.pointerId; }
+      }
+    }) as EventListener);
+    this.listen(canvas, "click", ((event: MouseEvent) => {
+      if (this.jobLayout !== "overhead" || !this.active || this.paused) return;
+      this.updatePointer(event); this.targetRay();
+      const hit = this.ray.intersectObjects(this.stars.filter(star => star.included).map(star => star.mesh), false)[0];
+      if (hit) this.openJob(hit.object.userData.job);
+    }) as EventListener);
+    this.listen(canvas, "mousedown", ((e: MouseEvent) => {
+      // Pressing left while right is held emits mousedown, not pointerdown.
+      // Keep the flying bird clickable during right-button camera control.
+      if (e.button !== 0 || !(e.buttons & 2) || !this.dragging || this.phase !== "landscape" || this.paused || !this.active) return;
+      this.pointerInside = true; this.updatePointer(e); this.interact(); e.preventDefault();
+    }) as EventListener);
+    this.listen(window, "pointermove", ((e: PointerEvent) => {
+      if (!this.active || this.paused) return;
+      if (this.dragging && e.pointerId === this.dragPointer && e.pointerType !== "touch" && !(e.buttons & 2)) this.endLookDrag();
+      this.pointerInside = e.target === canvas || canvas.hasPointerCapture(e.pointerId);
+      this.updateVegetationPointer(e);
+      if (this.officeGrab) {
+        if (this.officeGrab.pointerId === e.pointerId) {
+          if (e.pointerType !== "touch" && !(e.buttons & 1)) this.finishOfficeGrab();
+          else {
+            const grip = this.officeGrab;
+            if (Math.hypot(e.clientX - grip.x, e.clientY - grip.y) >= 4) grip.moved = true;
+            this.updatePointer(e);
+          }
+        }
+      } else if (this.pigeon.isCorpseDragging) this.moveCorpseDrag(e);
+      else if (this.starDrag) this.moveStarDrag(e);
+      else if (e.pointerType === "touch" && e.pointerId === this.firingPointer && isMeleeTool(this.weapon)) this.updatePointer(e);
+      else if (document.pointerLockElement === canvas) this.look(e.movementX, e.movementY);
+      else if (this.dragging && e.pointerId === this.dragPointer) {
+        const dx = e.clientX - this.dragX, dy = e.clientY - this.dragY; this.look(dx, dy); this.dragDistance += Math.abs(dx) + Math.abs(dy); this.dragX = e.clientX; this.dragY = e.clientY;
+      } else if (e.target === canvas || (this.phase === "landscape" && e.pointerType !== "touch" && e.target instanceof Element && e.target.closest("[data-active-job]"))) this.updatePointer(e);
+      this.updateCursor();
+    }) as EventListener);
+    const release = ((e: PointerEvent) => {
+      if (e.pointerType === "touch" || e.type === "pointercancel") this.vegetationPointerActive = false;
+      // Touch grants media playback on release. Keep the first tap on the radio
+      // available for tuning after this gesture unlocks sound.
+      if (e.pointerType === "touch" && e.type === "pointerup" && this.active && !this.paused &&
+          (e.target === canvas || canvas.hasPointerCapture(e.pointerId))) this.resumeOfficeMedia();
+      if (this.officeGrab?.pointerId === e.pointerId) { this.finishOfficeGrab(); return; }
+      if (e.pointerId === this.corpsePointer) {
+        if (e.type === "pointerup") this.moveCorpseDrag(e);
+        this.finishCorpseDrag(e.type === "pointerup"); this.updateCursor(); return;
+      }
+      if (e.pointerId === this.starDrag?.pointerId) {
+        if (e.type === "pointerup") this.moveStarDrag(e);
+        this.finishStarDrag(e.type === "pointerup"); return;
+      }
+      if (e.pointerId === this.firingPointer) { this.shooting = false; this.firingPointer = null; if (canvas.hasPointerCapture(e.pointerId)) canvas.releasePointerCapture(e.pointerId); }
+      if (this.dragging && e.pointerId === this.dragPointer) {
+        const tap = e.type === "pointerup" && e.pointerType === "touch" && this.dragDistance < 10;
+        this.endLookDrag();
+        if (tap) { this.updatePointer(e); this.interact(); }
+      }
+    }) as EventListener;
+    this.listen(window, "pointerup", release); this.listen(window, "pointercancel", release);
+    this.listen(canvas, "lostpointercapture", ((event: PointerEvent) => {
+      this.vegetationPointerActive = false;
+      if (this.officeGrab?.pointerId === event.pointerId) this.finishOfficeGrab();
+      if (event.pointerId === this.corpsePointer) this.finishCorpseDrag(false);
+      if (event.pointerId === this.dragPointer) this.endLookDrag();
+      if (event.pointerId === this.starDrag?.pointerId) this.finishStarDrag(false);
+      if (event.pointerId === this.firingPointer) { this.shooting = false; this.firingPointer = null; }
+    }) as EventListener);
+    this.listen(window, "keydown", ((e: KeyboardEvent) => {
+      if (!this.active || this.paused || this.entryPaint || (e.target instanceof HTMLElement && e.target.closest("button,a,input,dialog,[data-active-job]"))) return;
+      if (this.jobLayout === "overhead" || this.boardOpen || this.viewTravel) return;
+      if (!e.repeat) this.resumeOfficeMedia();
+      if (["KeyW", "KeyA", "KeyS", "KeyD", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Space"].includes(e.code)) { e.preventDefault(); this.keys.add(e.code); }
+      const shortcut = /^Digit([1-9])$/.exec(e.code);
+      const tool = shortcut && WEAPONS[Number(shortcut[1]) - 1];
+      if (tool && !e.repeat) this.equip(tool.id);
+      if (e.code === "KeyQ" && !e.repeat) this.dropTool();
+      if (e.code === "KeyE") this.interact(true);
+      if (e.code === "Space" && !e.repeat) this.interact();
+    }) as EventListener);
+    this.listen(window, "keyup", ((e: KeyboardEvent) => { this.keys.delete(e.code); }) as EventListener);
+    this.listen(window, "blur", () => { this.finishOfficeGrab(); this.pointerInside = false; this.hoveredStar = this.labelHover = null; this.vegetationPointerActive = false; this.finishStarDrag(false); this.finishCorpseDrag(false); this.endLookDrag(); this.keys.clear(); this.shooting = false; this.movement.set(0, 0); });
+    this.listen(document, "visibilitychange", () => { if (document.hidden) { this.pauseOfficeMedia(); this.finishOfficeGrab(); this.vegetationPointerActive = false; this.finishStarDrag(false); this.finishCorpseDrag(false); this.endLookDrag(); } else this.resumeOfficeMedia(); this.lastTime = 0; this.keys.clear(); this.shooting = false; this.movement.set(0, 0); });
+    this.listen(document, "pointerlockchange", () => { this.vegetationPointerActive = false; this.pointer.set(0, 0); this.host.style.setProperty("--aim-x", "50%"); this.host.style.setProperty("--aim-y", "50%"); this.emit(); });
+    this.listen(canvas, "webglcontextlost", e => { e.preventDefault(); this.paused = true; this.pauseOfficeMedia(); this.callbacks.error(); });
+  }
+
+  start = () => { this.active = true; this.phase = "office"; this.resumeOfficeMedia(); this.renderer.domElement.focus({ preventScroll: true }); this.emit(); };
+  look = (dx: number, dy: number) => { this.yaw -= dx * 0.003; this.pitch = THREE.MathUtils.clamp(this.pitch - dy * 0.0025, -1.1, 1.0); this.pointer.set(0, 0); this.host.style.setProperty("--aim-x", "50%"); this.host.style.setProperty("--aim-y", "50%"); };
+  move = (x: number, y: number) => { this.movement.set(x, y); };
+  setPaused = (paused: boolean) => {
+    const resuming = this.paused && !paused;
+    if (paused) { this.pauseOfficeMedia(); this.finishOfficeGrab(); this.hoveredStar = this.labelHover = null; this.finishStarDrag(false); this.finishCorpseDrag(false); this.endLookDrag(); this.vegetationPointerActive = false; this.environment.landscape.resetInfluence(); }
+    this.paused = paused; this.keys.clear(); this.shooting = false; this.movement.set(0, 0); this.hammer.setActive(isMeleeTool(this.weapon) && !this.paused && !this.autoDemolition && this.phase === "office");
+    if (paused && document.pointerLockElement === this.renderer.domElement) document.exitPointerLock();
+    if (!paused) {
+      if (resuming) this.resumeOfficeMedia();
+      if (!this.compact && !this.boardOpen) this.renderer.domElement.focus({ preventScroll: true });
+    }
+  };
+  fire = () => { this.look(0, 0); this.interact(); this.shooting = true; };
+  stopFiring = () => { this.shooting = false; };
+  lockPointer = () => { void this.renderer.domElement.requestPointerLock()?.catch(() => { /* Drag-to-look remains available. */ }); };
+
+  equip = (id: WeaponId) => {
+    if (!this.active || this.paused || this.autoDemolition || this.phase !== "office" || this.weapon === id) return;
+    if (id === "latte" && this.latte.spent) return;
+    this.finishOfficeGrab();
+    if (this.weapon) this.dropTool();
+    const selected = this.tools.find(tool => tool.id === id);
+    if (selected) { selected.pickedUp = true; this.returningTools.delete(selected); }
+    const art = selected?.root.children.find(child => child !== selected.hit);
+    if (!this.reducedMotion && selected?.root.visible && art) this.pickup.begin(art, this.scene, this.time, isMeleeTool(id));
+    if (isMeleeTool(id)) this.hammer.useTool(id, this.toolModels.get(id));
+    this.weapon = id; this.hammer.setActive(isMeleeTool(id)); this.shooting = false; this.lastShot = -10; this.held.clear(); this.held.add(this.toolModels.get(id)!); this.held.visible = !isMeleeTool(id);
+    if (this.pickup.active) { this.held.visible = false; this.hammer.root.visible = false; }
+    this.tools.forEach((tool, index) => {
+      if (this.returningTools.has(tool) || (tool === this.latteTool && this.latteEffects.cupFlying)) return;
+      const waitingToDrop = !tool.pickedUp && this.toolDropStart >= 0 && index >= this.toolDropIndex;
+      const visible = tool.id !== id && !waitingToDrop;
+      if (tool.body) this.physics.setPropEnabled(tool.body, visible);
+      else tool.root.visible = visible;
+    });
+    this.gunRetraction = 0; this.equipStart = this.time; this.emit();
+    this.host.style.setProperty("--aim-x", `${(this.pointer.x + 1) * 50}%`);
+    this.host.style.setProperty("--aim-y", `${(1 - this.pointer.y) * 50}%`);
+    if (!this.compact) this.renderer.domElement.focus({ preventScroll: true });
+  };
+
+  private heldToolWorldPose(target: THREE.Matrix4, exactProjection = false) {
+    this.camera.updateMatrixWorld(true);
+    if (isMeleeTool(this.weapon)) {
+      this.hammer.root.updateMatrixWorld(true);
+      return target.copy(this.hammer.root.children[0].matrixWorld);
+    }
+    this.weaponScene.updateMatrixWorld(true);
+    target.copy(this.weaponCamera.matrixWorld).invert().multiply(this.toolModels.get(this.weapon!)!.matrixWorld);
+    // Keep the narrower FPS camera's apparent size when entering world space.
+    const lensScale = Math.tan(THREE.MathUtils.degToRad(this.camera.fov * .5))
+      / Math.tan(THREE.MathUtils.degToRad(this.weaponCamera.fov * .5));
+    if (exactProjection) target.premultiply(new THREE.Matrix4().makeScale(lensScale, lensScale, 1));
+    else {
+      // A released rigid body retains uniform physical scale.
+      target.scale(new THREE.Vector3(lensScale, lensScale, lensScale));
+      target.elements[12] *= lensScale; target.elements[13] *= lensScale;
+    }
+    return target.premultiply(this.camera.matrixWorld);
+  }
+
+  private dropTool() {
+    if (!this.weapon || this.phase !== "office" || this.paused || this.autoDemolition) return;
+    const tool = this.tools.find(item => item.id === this.weapon)!;
+    if (!tool.body) return;
+    const art = tool.root.children.find(child => child !== tool.hit)!;
+    const pose = new THREE.Matrix4();
+    art.updateMatrix();
+    if (!this.pickup.copyPose(pose)) this.heldToolWorldPose(pose);
+    this.pickup.cancel();
+    // Start the return at the exact visible pose, including an interrupted pickup.
+    pose.multiply(art.matrix.clone().invert());
+    const position = new THREE.Vector3(), rotation = new THREE.Quaternion(), scale = new THREE.Vector3();
+    pose.decompose(position, rotation, scale);
+    const { landing, rotation: rest } = findToolLanding(this.physics, this.camera, tool.body);
+    const target = landing.clone(); target.y += .25;
+    this.returningTools.set(tool, { start: this.time, from: position, to: target,
+      rotation: rotation.normalize(), rest: tool.id === "latte" ? rotation.clone() : rest, scale: scale.x });
+    tool.root.position.copy(position); tool.root.quaternion.copy(rotation); tool.root.scale.setScalar(scale.x);
+    tool.root.visible = true;
+    this.clearHeldTool();
+  }
+
+  private clearHeldTool() {
+    this.weapon = null; this.held.visible = false; this.hammer.setActive(false);
+    this.stopFiring(); this.recoil = 0; this.equipStart = this.time;
+    if (this.firingPointer !== null && this.renderer.domElement.hasPointerCapture(this.firingPointer)) this.renderer.domElement.releasePointerCapture(this.firingPointer);
+    this.firingPointer = null; this.emit();
+  }
+
+  private updateToolReturns() {
+    for (const [tool, flight] of this.returningTools) {
+      const t = this.reducedMotion ? 1 : Math.min(1,(this.time-flight.start)/.34);
+      const eased = THREE.MathUtils.smoothstep(t,0,1);
+      tool.root.position.lerpVectors(flight.from,flight.to,eased);
+      tool.root.position.y += .22*Math.sin(Math.PI*t);
+      tool.root.quaternion.slerpQuaternions(flight.rotation,flight.rest,eased);
+      tool.root.scale.setScalar(THREE.MathUtils.lerp(flight.scale,1,eased)); tool.root.updateMatrixWorld(true);
+      if (t < 1) continue;
+      this.physics.releaseProp(tool.body!, flight.to, flight.rest, 1, new THREE.Vector3(0,-.22,0));
+      this.returningTools.delete(tool);
+    }
+  }
+
+  private targetRay() {
+    this.camera.updateMatrixWorld(); this.ray.setFromCamera(this.pointer, this.camera);
+    // A pigeon passing in front of the board remains pickable. The solid
+    // frame stops the same pointer from selecting a bird behind it.
+    if (this.board) this.ray.far = this.phase === "landscape" && !this.boardOpen ? this.board.distanceTo(this.ray) : Infinity;
+  }
+
+  private pickOfficeItem() {
+    this.targetRay();
+    const rev = this.physics.pickRevision, ray = this.ray.ray;
+    if (!this.returningTools.size && rev >= 0 && rev === this.officePickRevision &&
+        ray.origin.distanceToSquared(this.officePickRay.origin) < 1e-12 &&
+        ray.direction.distanceToSquared(this.officePickRay.direction) < 1e-12) return this.officePick;
+    this.officePick = this.physics.closestHit(this.ray, 12, true);
+    for (const tool of this.returningTools.keys()) {
+      const hit = this.ray.intersectObject(tool.hit,false)[0];
+      if (hit && hit.distance < (this.officePick?.distance ?? 12)) this.officePick = hit;
+    }
+    this.officePickRay.copy(ray); this.officePickRevision = this.physics.pickRevision;
+    return this.officePick;
+  }
+
+  interact = (pickupOnly = false) => {
+    if (!this.active || this.paused || this.autoDemolition || this.phase === "escaping") return;
+    if (this.phase === "landscape") {
+      this.targetRay();
+      if (this.board && (this.boardOpen || this.viewTravel)) return;
+      const hit = this.ray.intersectObjects(this.stars.filter(s => s.included).map(s => s.mesh), false)[0];
+      if (hit) this.openJob(hit.object.userData.job as JobsSceneJob);
+      else if (!pickupOnly && this.pigeon.hitTest(this.ray)) this.pigeon.triggerFall();
+      else if (this.board && Number.isFinite(this.ray.far)) this.setBoardOpen(true);
+      this.updateCursor();
+      return;
+    }
+    if ((this.weapon !== "phone" && this.weapon !== "latte") || pickupOnly) {
+      const hit = this.pickOfficeItem();
+      if (!this.weapon && hit && this.equipment.isRadio(hit.object)) { this.tuneRadio(); return; }
+      if (hit && hit.distance < 8 && hit.object.userData.weapon) { this.equip(hit.object.userData.weapon); return; }
+    }
+    if (!pickupOnly) this.shoot();
+  };
+
+  private shoot() {
+    if (!this.weapon || this.pickup.active || this.phase !== "office" || this.paused || this.autoDemolition) return;
+    const spec = WEAPONS.find(w => w.id === this.weapon)!;
+    if (this.time - this.lastShot < spec.cooldown) return;
+    this.lastShot = this.time; this.recoil = 1; this.targetRay();
+    const direction = this.ray.ray.direction.clone(), origin = this.ray.ray.origin.clone();
+    if (isMeleeTool(this.weapon)) {
+      this.hammer.swing(this.ray); return;
+    }
+    const hit = this.physics.projectileHit(this.ray, spec.reach);
+    const end = hit && hit.distance <= spec.reach ? hit.point : origin.clone().addScaledVector(direction, spec.reach);
+    if (this.weapon === "phone") {
+      const start = new THREE.Vector3(0, .012, -.208).applyMatrix4(this.heldToolWorldPose(this.pickupDestination, true));
+      this.phoneMemes.launch(start, end, spec.reach);
+      return;
+    }
+    if (this.weapon === "latte") {
+      const {root, body} = this.latteTool;
+      const shot = this.latteEffects.launch(this.heldToolWorldPose(this.lattePose,true), end, { root, body: body! });
+      if (shot === "cup") {
+        root.traverse(part => { delete part.userData.weapon; });
+        this.clearHeldTool();
+      }
+      return;
+    }
+    const muzzle = this.held.localToWorld(new THREE.Vector3(0, .08, -.29)).project(this.weaponCamera);
+    this.weaponRay.setFromCamera(new THREE.Vector2(muzzle.x, muzzle.y), this.camera);
+    this.tracer(this.weaponRay.ray.at(.75, new THREE.Vector3()), end);
+    if (hit && hit.distance <= spec.reach) { this.physics.hit(hit.object, hit.point, direction, spec.power, spec.radius); this.checkEscape(); }
+  }
+
+  private tracer(start: THREE.Vector3, end: THREE.Vector3) {
+    const mesh = new THREE.Mesh(this.effectGeometry, this.effectMaterial);
+    const length = start.distanceTo(end); mesh.position.copy(start).lerp(end, 0.5); mesh.scale.set(0.012, 0.012, length * 0.5); mesh.lookAt(end);
+    this.effects.push({ mesh, velocity: new THREE.Vector3(), life: 0.055, total: 0.055 });
+  }
+
+  private burst(point: THREE.Vector3, count: number, explosive: boolean) {
+    for (let i = 0; i < count; i++) {
+      if (this.effects.length >= (this.compact ? 50 : 90)) break;
+      const mesh = new THREE.Mesh(this.effectGeometry, explosive && i < 6 ? this.effectMaterial : this.dustMaterial); mesh.position.copy(point); const size = explosive ? 0.16 : 0.055; mesh.scale.setScalar(size * (0.7 + Math.random()));
+      const total = explosive ? 0.8 : 0.5;
+      this.effects.push({ mesh, velocity: new THREE.Vector3((Math.random() - 0.5) * 5, 1 + Math.random() * 4, (Math.random() - 0.5) * 5), life: total, total });
+    }
+  }
+
+  private syncEffects() {
+    // The existing sparks/dust share geometry and two materials. Submit each
+    // material once instead of a draw call for every small impact particle.
+    this.flashInstances.count = this.dustInstances.count = 0;
+    for (const effect of this.effects) {
+      const batch = effect.mesh.material === this.effectMaterial ? this.flashInstances : this.dustInstances;
+      effect.mesh.updateMatrix(); batch.setMatrixAt(batch.count++, effect.mesh.matrix);
+    }
+    for (const batch of [this.flashInstances, this.dustInstances]) {
+      batch.visible = batch.count > 0;
+      if (batch.visible) batch.instanceMatrix.needsUpdate = true;
+    }
+  }
+
+  private checkEscape = () => { if (this.physics.broken >= BREAKOUT_TARGET && this.phase === "office") this.escape(); else this.emit(); };
+
+  autoDestruct = () => {
+    if (!this.active || this.paused || this.phase !== "office" || this.autoDemolition) return;
+    this.finishOfficeGrab(); this.phoneMemes.clear();
+    this.pauseOfficeMedia();
+    this.autoDemolition = { start: this.time, step: 0 };
+    this.pickup.cancel(); this.shooting = false; this.hammer.reset(); this.hammer.setActive(false); this.held.visible = false;
+    this.keys.clear(); this.movement.set(0, 0);
+  };
+
+  private updateAutoDestruction() {
+    const sequence = this.autoDemolition; if (!sequence) return;
+    const elapsed = this.time - sequence.start;
+    const parts = ["Drawer pedestal bottom", "Cubicle back 2", "Ceiling 1,-3"];
+    while (sequence.step < 4 && elapsed >= sequence.step * .16) {
+      const step = sequence.step++;
+      const target = step < 3 ? this.scene.getObjectByName(parts[step]) : this.physics.panels
+        .filter(panel => panel.front && !panel.broken)
+        .sort((a, b) => Math.abs(a.mesh.position.x) - Math.abs(b.mesh.position.x))[0]?.mesh;
+      if (target?.visible) {
+        target.updateWorldMatrix(true, true);
+        const point = new THREE.Box3().setFromObject(target).getCenter(new THREE.Vector3());
+        const direction = step === 2 ? new THREE.Vector3(0, -1, 0) : new THREE.Vector3(0, -.2, -1).normalize();
+        this.physics.hit(target, point, direction, 3, 0);
+        this.burst(point, this.compact ? 6 : 10, false);
+      }
+      this.emit();
+    }
+    if (elapsed >= .8) { this.autoDemolition = null; this.escape(); }
+  }
+
+  escape = () => {
+    if (this.phase === "escaping" || this.phase === "landscape") return;
+    this.pauseOfficeMedia();
+    this.latteEffects.reset();
+    this.finishOfficeGrab(); this.phoneMemes.clear();
+    this.pickup.cancel();
+    this.autoDemolition = null;
+    this.active = true; this.paused = false; this.phase = "escaping"; this.physics.openExit(); this.escapeStart = this.time; this.shooting = false; this.hammer.setActive(false); this.keys.clear(); this.movement.set(0, 0);
+    this.escapeQuaternion.copy(this.camera.quaternion);
+    const from = this.camera.position.clone();
+    // Rise above the original CRT, then travel straight through the breach.
+    const overDesk = from.z > -2.3 ? [new THREE.Vector3(0, 3.5, -1.5)] : [];
+    this.escapePath = new THREE.CatmullRomCurve3([from, ...overDesk, new THREE.Vector3(0, 3.25, -5.8), new THREE.Vector3(0, terrainHeight(0, LANDSCAPE_ARRIVAL_Z) + LANDSCAPE_EYE_HEIGHT, LANDSCAPE_ARRIVAL_Z)], false, "centripetal");
+    this.emit();
+  };
+
+  openJob = (job: JobsSceneJob) => {
+    if (this.phase !== "landscape" || !this.active || this.paused) return;
+    if (this.board) {
+      if (!this.boardOpen || this.viewTravel || !this.board.includes(job)) return;
+      this.board.stopPan();
+    } else if (!this.stars.some(star => star.included && star.job.key === job.key)) return;
+    // Release the input gesture, but keep the meadow, birds, stars and camera
+    // running behind this lightweight card. Full-page modals still pause us.
+    this.finishStarDrag(false); this.finishCorpseDrag(false); this.endLookDrag(); this.keys.clear(); this.movement.set(0, 0);
+    if (document.pointerLockElement === this.renderer.domElement) document.exitPointerLock();
+    this.callbacks.job(job);
+  };
+
+  setBoardOpen(open: boolean) {
+    if (!this.board || this.phase !== "landscape" || !this.active || this.paused || this.boardOpen === open) return;
+    this.finishCorpseDrag(false); this.endLookDrag(); this.keys.clear(); this.movement.set(0, 0);
+    this.vegetationPointerActive = false; this.board.stopPan();
+    if (document.pointerLockElement === this.renderer.domElement) document.exitPointerLock();
+    this.beginLayoutTravel();
+    if (this.viewTravel) this.viewTravel.boardPath = this.board.pathAroundBoard(this.camera.position,
+      open ? this.board.cameraPosition(this.cameraGoal) : this.player);
+    this.boardOpen = open;
+    this.emit();
+  }
+
+  /** History and shared links land at the destination. In-scene navigation uses the existing camera journey. */
+  restoreBoardLocation({ view, filters, slug }: BoardLocation) {
+    if (!this.board) return;
+    if (view === "office") { this.reset(); return; }
+    this.pauseOfficeMedia();
+    this.autoDemolition = null; this.escapePath = null; this.viewTravel = null;
+    this.pickup.cancel(); this.hammer.setActive(false); this.held.visible = false; this.shooting = false;
+    this.finishOfficeGrab(); this.finishCorpseDrag(false); this.endLookDrag();
+    this.keys.clear(); this.movement.set(0, 0); this.vegetationPointerActive = false;
+    if (document.pointerLockElement === this.renderer.domElement) document.exitPointerLock();
+    this.entryPaint?.dispose(); this.entryPaint = undefined; cancelMatrixOffice();
+    if (this.phase !== "landscape") {
+      this.physics.openExit(1.5, 0);
+      this.player.set(0, terrainHeight(0, LANDSCAPE_ARRIVAL_Z) + LANDSCAPE_EYE_HEIGHT, LANDSCAPE_ARRIVAL_Z);
+      this.camera.position.copy(this.player);
+      this.camera.lookAt(0, terrainHeight(0, LANDSCAPE_STAR_Z) + 2.8, LANDSCAPE_STAR_Z);
+      this.yaw = this.camera.rotation.y; this.pitch = this.camera.rotation.x;
+      this.landscapeArrival = this.time;
+      this.physics.clearWallDebris();
+    }
+    this.active = true; this.phase = "landscape";
+    this.boardOpen = view === "board"; this.board.root.visible = true;
+    this.jobFilter = filters.team;
+    this.board.setFilter(filters.team, filters);
+    const selected = slug && this.jobs.find(job => job.slug === slug);
+    if (selected) this.board.centerJob(selected, true);
+    this.board.stopPan(); this.board.update(this.boardOpen ? 1 : 0, 0, true);
+    this.parallax.set(0, 0); this.camera.fov = 60; this.camera.updateProjectionMatrix();
+    this.updateLayoutCamera(0); this.camera.updateMatrixWorld();
+    this.environment.landscape.update(this.time, !(this.boardOpen && this.board.fillsLens));
+    this.lighting.update(this.camera.position.z, this.physics.broken, true);
+    this.emit();
+  }
+
+  setBoardReader(layer: HTMLElement | null) { this.board?.setReader(layer); }
+
+  wheelBoard(x: number, y: number) {
+    if (this.boardOpen && !this.viewTravel && !this.paused) this.board?.wheelPixels(x, y);
+  }
+
+  boardPrint(job: JobsSceneJob) { return this.board?.printFor(job); }
+
+  get boardCanPan() { return this.board?.canPan ?? false; }
+
+  panBoard(x: number, y: number, immediate = false) {
+    if (this.boardOpen && !this.viewTravel && !this.paused) this.board?.panPixels(x, y, immediate || this.reducedMotion);
+  }
+
+  stopBoardPan() { this.board?.stopPan(); }
+  focusBoardJob(job: JobsSceneJob) { if (this.boardOpen) this.board?.centerJob(job); }
+
+  private refreshJobLayout() {
+    const count = this.stars.filter(star => star.included).length;
+    this.gridSlots = jobGridSlots(count, this.host.clientWidth, this.host.clientHeight);
+    this.overhead = jobOverheadPlan(count, this.host.clientWidth, this.host.clientHeight);
+    const overhead = this.jobLayout === "overhead";
+    this.overheadScroll = -1;
+    const width = (overhead ? this.overhead.slots : this.gridSlots)[0]?.labelWidth ?? 100;
+    this.host.style.setProperty("--job-grid-label-width", `${width}px`);
+    this.host.parentElement!.style.setProperty("--job-scroll-height",
+      `${overhead ? this.overhead.maxScroll : 0}px`);
+    let index = 0;
+    for (const star of this.stars) {
+      star.layoutIndex = star.included ? index++ : -1;
+      if (star.included) {
+        star.origin.copy(this.jobHome(star.layoutIndex, count));
+        star.home.copy(star.origin);
+      }
+    }
+  }
+
+  setJobFilter = (team: string | null, boardFilters?: Pick<PostingFilters, "source" | "query">) => {
+    if (this.phase !== "landscape" || !this.active || this.paused) return false;
+    const value = team?.trim() || null;
+    if (value && !this.jobs.some(job => postingType(job) === value)) return false;
+    this.jobFilter = value; this.hoveredStar = this.labelHover = null;
+    if (this.board) { this.board.setFilter(value, boardFilters, !this.reducedMotion); return true; }
+    this.finishStarDrag(false); this.finishCorpseDrag(false); this.endLookDrag();
+    this.pigeon.resetContacts();
+    if (this.jobLayout === "overhead") {
+      this.beginLayoutTravel();
+      this.host.parentElement!.scrollTop = 0;
+    }
+    for (const star of this.stars) {
+      star.included = value === null || postingType(star.job) === value;
+      star.velocity.set(0, 0, 0); star.outsideTime = 0; star.recovering = star.included;
+      if (!star.included && star.label) star.label.hidden = true;
+    }
+    this.refreshJobLayout();
+    this.updateCursor();
+    return true;
+  };
+
+  private updateStarAppearance(star: JobStar, dt: number) {
+    const highlighted = star.included && this.phase === "landscape" && !this.paused && this.hoveredStar === star;
+    updateBreakoutStarAppearance(star, highlighted, dt, this.reducedMotion);
+  }
+
+  private beginLayoutTravel() {
+    this.viewTravel = {
+      start: this.time, position: this.camera.position.clone(), rotation: this.camera.quaternion.clone(), boardBlend: this.board?.blend ?? 0,
+      clearance: this.camera.position.y - terrainHeight(this.camera.position.x, this.camera.position.z),
+      stars: this.stars.map(({ mesh }) => ({
+        position: mesh.position.clone(), rotation: mesh.quaternion.clone(), scale: mesh.scale.x,
+      })),
+    };
+  }
+
+  setJobLayout = (layout: JobLayout): JobLayout => {
+    if (this.phase !== "landscape" || !this.active || this.paused || layout === this.jobLayout) return this.jobLayout;
+    this.finishStarDrag(false); this.finishCorpseDrag(false); this.endLookDrag();
+    this.pigeon.resetContacts();
+    if (layout === "overhead" || this.jobLayout === "overhead" || this.viewTravel) {
+      this.beginLayoutTravel();
+    }
+    this.jobLayout = layout;
+    this.host.dataset.jobsGrid = String(layout === "grid");
+    this.keys.clear();
+    this.movement.set(0, 0);
+    this.host.parentElement!.scrollTop = 0;
+    this.refreshJobLayout();
+    for (const star of this.stars) {
+      star.velocity.set(0, 0, 0); star.outsideTime = 0; star.recovering = layout === "free";
+      star.home.copy(star.origin);
+      star.mesh.material.depthTest = layout !== "grid";
+      star.mesh.renderOrder = layout === "grid" ? 2 : 0;
+      star.glow.material.depthTest = layout !== "grid"; star.glow.renderOrder = layout === "grid" ? 1 : 0;
+    }
+    return layout;
+  };
+
+  positionJobDetail = (job: JobsSceneJob, element: HTMLElement) => {
+    const star = this.stars.find(item => item.job.key === job.key);
+    if (!star || this.host.clientWidth < 1024) return;
+    const point = star.mesh.position.clone().project(this.camera);
+    const width = this.host.clientWidth, height = this.host.clientHeight;
+    const halfWidth = element.offsetWidth / 2;
+    const x = THREE.MathUtils.clamp((point.x + 1) * width / 2, halfWidth + 18, width - halfWidth - 18);
+    const y = THREE.MathUtils.clamp((1 - point.y) * height / 2 + 20, 90, Math.max(90, height - element.offsetHeight - 42));
+    element.style.setProperty("--job-detail-x", `${x}px`);
+    element.style.setProperty("--job-detail-y", `${y}px`);
+  };
+
+  reset = () => {
+    this.boardOpen = false; this.board?.setFilter(null); this.board?.update(0, 0, true);
+    this.returningTools.clear(); this.latte.reset(); this.latteEffects.reset();
+    this.finishOfficeGrab(); this.phoneMemes.clear();
+    this.pickup.cancel();
+    this.endLookDrag();
+    this.vegetationPointerActive = false; this.environment.landscape.resetInfluence();
+    this.finishStarDrag(false); this.finishCorpseDrag(false);
+    this.pigeon.resetContacts();
+    this.jobLayout = "free"; this.viewTravel = null; this.host.dataset.jobsGrid = "false";
+    this.jobFilter = null; this.hoveredStar = this.labelHover = null;
+    this.stars.forEach(star => { star.included = true; star.reveal = 1; star.hover = 0; });
+    this.refreshJobLayout();
+    this.stars.forEach(star => {
+      star.mesh.visible = star.glow.visible = true;
+      if (star.label) star.label.hidden = true;
+      updateBreakoutStarAppearance(star, false, 0, this.reducedMotion);
+      star.home.copy(star.origin); star.mesh.position.copy(star.origin); star.velocity.set(0, 0, 0); star.outsideTime = 0; star.recovering = false;
+      star.mesh.scale.setScalar(1.8); star.mesh.material.depthTest = true; star.mesh.renderOrder = 0;
+      star.glow.material.depthTest = true; star.glow.renderOrder = 0;
+    });
+    this.autoDemolition = null;
+    this.physics.reset(); this.equipment.reset(); this.computer?.reset();
+    this.radioManuallyPaused = false;
+    this.radioSound.currentTime = 0;
+    this.resetToolPositions(); this.gunRetraction = 0; this.effects.length = 0; this.syncEffects();
+    this.player.set(0, 2.85, this.compact ? 4 : 2.6); this.camera.position.copy(this.player); this.parallax.set(0, 0);
+    this.yaw = 0; this.pitch = -0.2; this.camera.fov = this.compact ? 78 : 62; this.camera.updateProjectionMatrix();
+    this.weapon = null; this.held.visible = false; this.tools.forEach(t => { t.root.visible = true; }); this.environment.ceiling.visible = true; this.environment.ceiling.position.y = 0;
+    this.phase = "office"; this.active = true; this.paused = false; this.hammer.setActive(false); this.recoil = 0; this.lastShot = -10; this.hammer.reset(); this.keys.clear(); this.shooting = false; this.movement.set(0, 0); this.escapePath = null; this.look(0, 0); this.emit();
+    this.landscapeArrival = -1;
+    this.beginToolDrop();
+    this.resumeOfficeMedia();
+    if (!this.compact) this.renderer.domElement.focus({ preventScroll: true });
+  };
+
+  private updateCursor() {
+    let cursor = this.officeGrab ? "grabbing" : this.weapon ? "crosshair" : this.officeCursor;
+    this.hoveredStar = null;
+    if (this.phase === "landscape") {
+      cursor = "default";
+      if (this.pigeon.isCorpseDragging) cursor = "grabbing";
+      else if (this.starDrag) { cursor = "grabbing"; this.hoveredStar = this.starDrag.star; }
+      else if (this.pointerInside && !this.paused && !this.boardOpen && !(this.board && this.viewTravel)) {
+        this.targetRay();
+        this.stars.forEach(star => star.mesh.updateWorldMatrix(true, false));
+        const hit = this.ray.intersectObjects(this.stars.filter(star => star.included).map(star => star.mesh), false)[0];
+        if (hit) { cursor = this.jobLayout === "overhead" ? "pointer" : "grab"; this.hoveredStar = this.stars.find(star => star.mesh === hit.object) ?? null; }
+        else if (this.jobLayout !== "overhead") {
+          if (this.pigeon.hitCorpse(this.ray) !== null) cursor = "grab";
+          else if ((this.board && Number.isFinite(this.ray.far)) || this.pigeon.hitTest(this.ray)) cursor = "pointer";
+        }
+      }
+    }
+    if (this.phase === "landscape" && !this.paused && this.labelHover?.included) this.hoveredStar = this.labelHover;
+    const focused = this.stars.find(star => star.included && star.label === document.activeElement && star.label?.matches(":focus-visible"));
+    if (this.phase === "landscape" && !this.paused && focused) this.hoveredStar = focused;
+    if (this.renderer.domElement.style.cursor !== cursor) this.renderer.domElement.style.cursor = cursor;
+  }
+
+  private emit() {
+    let prompt = this.weapon ? "Break the walls. Find what’s outside." : "Pick a tool from the desk";
+    if (this.phase === "office") {
+      const hit = !this.weapon && this.pointerInside && !this.officeGrab ? this.pickOfficeItem() : null;
+      const radio = !!hit && this.equipment.isRadio(hit.object);
+      this.officeCursor = radio ? "pointer" : hit && (hit.object.userData.weapon || this.physics.canGrab(hit.object)) ? "grab" : "default";
+      if (radio) prompt = this.radioManuallyPaused ? "Play the radio" : "Stop the radio";
+      if (hit?.object.userData.weapon) prompt = `Pick up ${WEAPONS.find(w => w.id === hit.object.userData.weapon)?.name}`;
+      else if (isMeleeTool(this.weapon)) prompt = "Point at a surface. Click to swing.";
+    } else if (this.phase === "escaping") prompt = "There’s more out there";
+    else if (this.phase === "landscape") prompt = this.board ? "View the opportunities noticeboard" : "Choose a star. Find your next role.";
+    this.updateCursor();
+    const boardStage = this.boardOpen ? (this.viewTravel ? "approaching" : "reading") : this.board && this.viewTravel ? "leaving" : "field";
+    const state: BreakoutState = { phase: this.phase, weapon: this.weapon, destroyed: Math.min(100, Math.round(this.physics.broken / BREAKOUT_TARGET * 100)), prompt, locked: document.pointerLockElement === this.renderer.domElement, boardStage };
+    const json = JSON.stringify(state); if (json !== this.lastState) { this.lastState = json; this.callbacks.update(state); }
+    this.host.dataset.phase = this.phase; this.host.dataset.destroyed = String(this.physics.broken);
+  }
+
+  private updateMovement(dt: number) {
+    const x = Number(this.keys.has("KeyD") || this.keys.has("ArrowRight")) - Number(this.keys.has("KeyA") || this.keys.has("ArrowLeft")) + this.movement.x;
+    const z = Number(this.keys.has("KeyS") || this.keys.has("ArrowDown")) - Number(this.keys.has("KeyW") || this.keys.has("ArrowUp")) + this.movement.y;
+    const length = Math.max(1, Math.hypot(x, z)), speed = (this.phase === "landscape" ? 5 : 3.5) * dt;
+    const next = this.player.clone(); next.x += (x * Math.cos(this.yaw) + z * Math.sin(this.yaw)) / length * speed; next.z += (-x * Math.sin(this.yaw) + z * Math.cos(this.yaw)) / length * speed;
+    if (this.phase === "office") {
+      next.x = THREE.MathUtils.clamp(next.x, -5.5, 5.5); next.z = THREE.MathUtils.clamp(next.z, -5.5, 5.5);
+      if ((x || z) && this.physics.blockedAt(next.x, next.z)) { next.x = this.player.x; next.z = this.player.z; }
+    } else {
+      next.x = THREE.MathUtils.clamp(next.x, -55, 55); next.z = THREE.MathUtils.clamp(next.z, -65, -7);
+      this.board?.constrainWalk(next, this.player);
+    }
+    // The outdoor eye height preserves the reference's broad landscape view.
+    next.y = this.phase === "landscape" ? terrainHeight(next.x, next.z) + LANDSCAPE_EYE_HEIGHT : 2.85;
+    this.player.copy(next); this.camera.position.copy(next);
+  }
+
+  /** The walking pose stays in player/yaw/pitch during the overhead visit. */
+  private updateLayoutCamera(dt: number) {
+    if (this.boardOpen && this.board) {
+      this.board.update(this.board.blend, dt, this.reducedMotion);
+      this.board.cameraPosition(this.cameraGoal);
+      this.cameraOrientation.identity();
+    } else if (this.jobLayout === "overhead") {
+      const plan = this.overhead;
+      const scroll = THREE.MathUtils.clamp(this.host.parentElement!.scrollTop, 0, plan.maxScroll);
+      const cameraScroll = this.reducedMotion ? 0 : scroll;
+      // The rows catch up like a short scrub tween. The camera follows native
+      // scroll directly, so neither reversing nor hitting an edge rocks the scene.
+      let rows = this.overheadScroll < 0 || this.reducedMotion ? scroll :
+        THREE.MathUtils.damp(this.overheadScroll, scroll, 11, dt);
+      if (Math.abs(rows - scroll) < .15) rows = scroll;
+      if (rows !== this.overheadScroll || cameraScroll !== this.meadowScroll) {
+        positionOverheadJobs(plan, rows, cameraScroll, this.cameraGoal, terrainHeight);
+        this.overheadScroll = rows; this.meadowScroll = cameraScroll;
+      }
+      this.cameraOrientation.copy(OVERHEAD_ROTATION);
+    } else {
+      this.cameraGoal.copy(this.player);
+      this.cameraGoal.x += this.parallax.x * .1;
+      this.cameraGoal.y += this.parallax.y * .035;
+      this.cameraOrientation.setFromEuler(this.layoutEuler.set(this.pitch + this.parallax.y * .045, this.yaw - this.parallax.x * .065, 0, "YXZ"));
+    }
+    const travel = this.viewTravel;
+    this.viewBlend = travel && !this.reducedMotion ? THREE.MathUtils.smootherstep(this.time - travel.start, 0, 1.05) : 1;
+    if (travel) {
+      if (travel.boardPath) travel.boardPath.getPointAt(this.viewBlend, this.camera.position);
+      else this.camera.position.lerpVectors(travel.position, this.cameraGoal, this.viewBlend);
+      if (this.viewBlend > 0 && this.viewBlend < 1) {
+        // The lower browsing camera can travel across a ridge after a walk.
+        // Interpolate the clearance over the grass for the whole flight.
+        const { x, z } = this.camera.position;
+        const endClearance = this.cameraGoal.y - terrainHeight(this.cameraGoal.x, this.cameraGoal.z);
+        this.camera.position.y = terrainHeight(x, z) + THREE.MathUtils.lerp(travel.clearance, endClearance, this.viewBlend);
+      }
+      this.camera.quaternion.slerpQuaternions(travel.rotation, this.cameraOrientation, this.viewBlend);
+    } else {
+      this.camera.position.copy(this.cameraGoal);
+      this.camera.quaternion.copy(this.cameraOrientation);
+    }
+  }
+
+  private updateJobs(dt: number) {
+    const { clientWidth: width, clientHeight: height } = this.host;
+    this.stars.forEach((star, i) => {
+      const wobble = this.jobLayout === "free" ? 1 : .2;
+      star.mesh.rotation.set(0, this.reducedMotion ? 0 : Math.sin(this.time * 0.7 + i) * .45 * wobble,
+        this.reducedMotion ? 0 : Math.sin(this.time * .45 + i) * .09 * wobble);
+      if (this.jobLayout === "grid") star.mesh.quaternion.premultiply(this.camera.quaternion);
+      if (this.jobLayout === "overhead") star.mesh.quaternion.premultiply(FLAT_STAR_ROTATION);
+      if (this.viewTravel) {
+        star.mesh.quaternion.slerp(this.viewTravel.stars[i].rotation, 1 - this.viewBlend);
+      }
+      this.updateStarMotion(star, i, dt);
+      this.updateStarAppearance(star, dt);
+    });
+    if (this.phase === "landscape" && this.jobLayout !== "overhead" && !this.viewTravel) {
+      this.pigeon.resolveStarContacts(this.stars.filter(star => star.included && star.reveal > .2).map(star => ({
+        mesh: star.mesh, velocity: star.velocity, held: this.starDrag?.star === star,
+      })), this.camera, dt);
+    }
+    this.stars.forEach((star, i) => {
+      star.glow.position.copy(star.mesh.position);
+      if (this.jobLayout === "overhead") star.glow.position.y -= .1;
+      else star.glow.position.z -= .1;
+      if (this.phase !== "landscape") return;
+      if (!star.label) {
+        star.label = this.host.querySelector<HTMLButtonElement>(`[data-job-index="${i}"]`);
+        if (star.label) star.label.style.backgroundColor = resolveJobStarColor(star.job.starColor);
+      }
+      if (star.label) {
+        this.aim.set(0, -star.mesh.scale.x * .5833, 0);
+        if (this.jobLayout !== "free" || this.viewTravel) this.aim.applyQuaternion(this.camera.quaternion);
+        this.aim.add(star.mesh.position).project(this.camera);
+        // Overhead labels pass through the same viewport edge as their stars.
+        const inView = this.jobLayout === "overhead" ? Math.abs(this.aim.y) < 1 + 112 / height :
+          Math.abs(this.aim.x) < .95 && Math.abs(this.aim.y) < .9;
+        const visible = star.included && star.reveal > .2 && this.aim.z < 1 && inView;
+        if (star.label.hidden === visible) star.label.hidden = !visible;
+        if (visible) {
+          const progress = this.reducedMotion ? 1 : THREE.MathUtils.clamp((this.time - this.landscapeArrival - .12 - i * .07) / .5, 0, 1);
+          const eased = 1 - Math.pow(1 - progress, 3);
+          const pop = 1 + 2.2 * Math.pow(progress - 1, 3) + 1.2 * Math.pow(progress - 1, 2);
+          star.label.style.opacity = String(eased);
+          star.label.disabled = progress < .2;
+          star.label.style.transform = `translate3d(${(this.aim.x + 1) * 0.5 * width}px,${(1 - this.aim.y) * 0.5 * height + (1 - eased) * 12}px,0) translate(-50%,0) scale(${.82 + .18 * pop})`;
+        }
+      }
+    });
+  }
+
+  private animate = (now: number) => {
+    if (this.disposed) return;
+    this.raf = requestAnimationFrame(this.animate);
+    if (document.hidden) { this.lastTime = 0; return; }
+    const rawDt = this.lastTime ? (now - this.lastTime) / 1000 : 1 / 60, dt = Math.min(rawDt, 0.05); this.lastTime = now;
+    if (this.paused || !this.active) return;
+    this.renderer.info.reset();
+    if (this.entryPaint && matrixOfficeWaiting()) {
+      // The first submitted city frame can still be pending in the driver.
+      // Start the dolly on its own animation frame once that work completes.
+      if (!this.entryPaint.firstFrameReady()) return;
+      showMatrixOffice();
+    }
+    const pullback = this.entryPaint ? officePullbackProgress(now) : 1;
+    if (this.landscapeWarmupPending && pullback >= 1) {
+      this.landscapeWarmupPending = false;
+      const warm = () => { void this.warmLandscapePrograms().catch(() => { /* The normal draw can retry a warm-up. */ }); };
+      if (typeof window.requestIdleCallback === "function") window.requestIdleCallback(warm, { timeout: 850 });
+      else window.setTimeout(warm, 32);
+    }
+    if (this.entryPaint && pullback >= 1) {
+      const paint = officePaintProgress(now);
+      if (paint < 1) {
+        // The camera is at its final pose and input is still covered. Keep
+        // this exact colour/depth pair while the glyph wave reveals the room.
+        this.renderer.autoClear = true;
+        this.entryPaint.draw(this.renderer, this.scene, this.deskModel.entryCamera(1, this.camera), paint, this.deskModel, true);
+        return;
+      }
+      this.entryPaint.dispose(); this.entryPaint = undefined; cancelMatrixOffice();
+    }
+    this.time += dt; this.frame++;
+    if(this.returningTools.size) this.updateToolReturns();
+    this.fpsSamples.push(rawDt * 1000); if (this.fpsSamples.length > 180) this.fpsSamples.shift();
+    this.updateAutoDestruction();
+    this.updateToolDrop();
+    if (this.active && this.phase !== "escaping" && this.jobLayout !== "overhead" && !this.boardOpen && !this.viewTravel &&
+        !this.autoDemolition && !this.starDrag && !this.pigeon.isCorpseDragging) this.updateMovement(dt);
+    if (this.phase === "escaping" && this.escapePath) {
+      const t = Math.min(1, (this.time - this.escapeStart) / (this.reducedMotion ? 1.2 : 2.65)); const eased = t * t * (3 - 2 * t);
+      this.camera.position.copy(this.escapePath.getPointAt(eased)); this.camera.lookAt(0, terrainHeight(0, LANDSCAPE_STAR_Z) + 2.8, LANDSCAPE_STAR_Z);
+      const destination = this.camera.quaternion.clone(); this.camera.quaternion.copy(this.escapeQuaternion).slerp(destination, THREE.MathUtils.smoothstep(t, 0, 0.45));
+      // Leave intact roof pieces in place; the breach is physically open.
+      this.held.position.y = -0.4 - eased;
+      this.camera.fov = THREE.MathUtils.lerp(this.compact ? 78 : 62, 60, eased); this.camera.updateProjectionMatrix();
+      if (t === 1) { this.phase = "landscape"; this.landscapeArrival = this.time; this.physics.clearWallDebris(); this.held.visible = false; this.yaw = this.camera.rotation.y; this.pitch = this.camera.rotation.x; this.player.copy(this.camera.position); this.parallax.set(0, 0); this.emit(); }
+    } else if (this.boardOpen || this.jobLayout === "overhead" || this.viewTravel) {
+      this.updateLayoutCamera(dt);
+    } else {
+      if (this.autoDemolition) this.camera.position.copy(this.player);
+      if (!this.starDrag && !this.pigeon.isCorpseDragging) {
+        const followsMouse = !this.autoDemolition && !this.compact && !this.reducedMotion && !this.dragging && !document.pointerLockElement;
+        // Finish the escape pose before gradually following the latest pointer.
+        // The office offset must never be reapplied when the travel ends.
+        const lookWeight = this.phase === "landscape" ? THREE.MathUtils.smoothstep(this.time - this.landscapeArrival, 0, .65) : 1;
+        this.parallax.x = THREE.MathUtils.damp(this.parallax.x, followsMouse ? this.pointer.x * lookWeight : 0, 5, dt);
+        this.parallax.y = THREE.MathUtils.damp(this.parallax.y, followsMouse ? this.pointer.y * lookWeight : 0, 5, dt);
+        this.camera.position.x += this.parallax.x * .1;
+        this.camera.position.y += this.parallax.y * .035;
+        this.camera.rotation.set(this.pitch + this.parallax.y * .045, this.yaw - this.parallax.x * .065, 0);
+      }
+    }
+    let vegetationRay: THREE.Ray | null = null, previousVegetationRay: THREE.Ray | null = null;
+    if (this.vegetationPointerActive && this.phase === "landscape" && !this.starDrag && !this.pigeon.isCorpseDragging) {
+      this.camera.updateMatrixWorld(); this.vegetationRay.setFromCamera(this.vegetationPointer, this.camera);
+      vegetationRay = this.vegetationRay.ray;
+      if (this.hasVegetationSample) {
+        // Compare pointer positions through the same camera. Its parallax must
+        // not turn a tiny hand movement into a large sweep across the meadow.
+        this.previousVegetationRay.setFromCamera(this.previousVegetationPointer, this.camera);
+        previousVegetationRay = this.previousVegetationRay.ray;
+      }
+      this.previousVegetationPointer.copy(this.vegetationPointer); this.hasVegetationSample = true;
+    } else this.hasVegetationSample = false;
+    const insideRoom = Math.max(Math.abs(this.camera.position.x), Math.abs(this.camera.position.z)) < 5;
+    const exteriorVisible = this.phase === "landscape" || this.phase === "escaping" || this.physics.exteriorOpen;
+    // Portrait framing sometimes shows the grass below the physical board.
+    const meadowVisible = exteriorVisible && !(this.boardOpen && !this.viewTravel && this.board?.fillsLens);
+    this.environment.landscape.update(this.time, meadowVisible,
+      vegetationRay, dt, this.vegetationPointerRevision, previousVegetationRay, insideRoom);
+    if (this.shooting && !isMeleeTool(this.weapon) && this.phase === "office") this.shoot();
+    if (this.officeGrab?.moved) {
+      const grip = this.officeGrab;
+      grip.distance = THREE.MathUtils.damp(grip.distance, grip.carryDistance, 12, dt);
+      this.targetRay(); this.physics.moveGrab(this.ray.ray.at(grip.distance, this.grabTarget));
+    }
+    this.phoneMemes.update(dt, this.camera, this.physics, this.checkEscape);
+    this.physics.step(dt);
+    if (this.phase === "office" && this.radioPlaying) {
+      this.equipment.updateRadioWaves(!this.radioSound.muted && this.radioSound.volume > 0, this.radioSound.currentTime);
+    }
+    if (isMeleeTool(this.weapon) && this.phase === "office" && !this.autoDemolition) {
+      this.targetRay(); this.hammer.aim(this.ray, this.camera, dt, this.time, !this.pickup.active && (this.pointerInside || this.shooting || document.pointerLockElement === this.renderer.domElement));
+      if (!this.pickup.active) this.hammer.update(this.time, this.shooting);
+    } else if (this.weapon && this.phase === "office" && !this.autoDemolition) {
+      this.recoil = THREE.MathUtils.damp(this.recoil, 0, 18, dt);
+      const bob = this.reducedMotion ? 0 : Math.sin(this.time * 1.6) * .003;
+      // Retract the viewmodel as its barrel nears a real surface. The world
+      // collider list includes fallen pieces, but excludes the held display.
+      this.camera.updateMatrixWorld();
+      this.gunClearanceRay.setFromCamera(this.pointer, this.camera);
+      this.gunClearanceRay.far = 1.4;
+      const obstruction = this.physics.closestHit(this.gunClearanceRay, 1.4, true);
+      let clearance = obstruction?.distance ?? 1.4;
+      // The lower edge of the gun can meet the desk before its centre ray.
+      this.gunClearancePoint.set(this.pointer.x, this.pointer.y - .16);
+      this.gunClearanceRay.setFromCamera(this.gunClearancePoint, this.camera);
+      const below = this.physics.closestHit(this.gunClearanceRay, 1.4, true);
+      clearance = Math.min(clearance, below?.distance ?? 1.4);
+      const retract = 1 - THREE.MathUtils.smoothstep(clearance, .35, 1.2);
+      this.gunRetraction = THREE.MathUtils.damp(this.gunRetraction, retract, 14, dt);
+      this.held.position.set(0, -.14 + bob - this.gunRetraction * .12, -.72 + this.recoil * .08 + this.gunRetraction * .38);
+      if (this.weapon === "phone") {
+        this.held.position.set(this.compact ? .078 : .19, -.16 + bob - this.gunRetraction * .06,
+          -.86 + this.gunRetraction * .34 + this.recoil * .025);
+      }
+      if (this.weapon === "latte") this.held.position.set(this.compact ? .09 : .20, -.155 + bob, -.90 + this.gunRetraction * .28 + this.recoil * .027);
+      // A separate viewmodel keeps the pistol in first person; its barrel
+      // converges on the same screen position used by the world-space shot.
+      this.weaponCamera.updateMatrixWorld();
+      this.weaponRay.setFromCamera(this.pointer, this.weaponCamera);
+      this.weaponRay.ray.at(4, this.weaponAim);
+      this.weaponRotation.setFromUnitVectors(new THREE.Vector3(0, 0, -1), this.weaponAim.sub(this.held.position).normalize());
+      this.held.quaternion.slerp(this.weaponRotation, 1 - Math.exp(-dt * 32));
+      this.held.rotateX(this.recoil * .04);
+    }
+    if (this.pickup.active) {
+      this.pickup.update(this.time, this.heldToolWorldPose(this.pickupDestination, true));
+      this.held.visible = !this.pickup.active && !isMeleeTool(this.weapon) && this.weapon !== null;
+      this.hammer.root.visible = !this.pickup.active && isMeleeTool(this.weapon);
+    }
+    if (this.phase === "office") {
+      const cup = this.latteTool;
+      if (this.weapon === "latte" || cup.root.visible) {
+        const held = this.weapon === "latte";
+        if (held && !this.pickup.copyPose(this.lattePose)) this.heldToolWorldPose(this.lattePose);
+        if (!held) { cup.root.updateWorldMatrix(true,false); this.lattePose.copy(cup.root.matrixWorld); }
+        const asleep = !held && !this.latteEffects.cupFlying && !this.returningTools.has(cup) && cup.body!.sleepState === 2;
+        this.latte.update(dt,this.lattePose,asleep,this.latteEffects.pour);
+      }
+      this.latteEffects.update(dt,this.physics,this.checkEscape);
+    }
+    for (let i = this.effects.length - 1; i >= 0; i--) {
+      const effect = this.effects[i]; effect.life -= dt;
+      effect.velocity.y -= dt * 5; effect.mesh.scale.multiplyScalar(Math.exp(-dt * 2));
+      effect.mesh.position.addScaledVector(effect.velocity, dt);
+      if (effect.life <= 0) this.effects.splice(i, 1);
+    }
+    this.syncEffects();
+    const propsMoving = this.physics.shadowsMoving;
+    this.environment.updateCeiling();
+    this.environment.office.updateDecorations(propsMoving);
+    this.lighting.update(this.camera.position.z, this.physics.broken, propsMoving || this.hammer.shadowMoving || this.pickup.active || this.time - this.equipStart < .4);
+    this.pigeon.update(this.time, dt, this.camera, this.phase === "landscape", this.reducedMotion);
+    this.camera.updateMatrixWorld(true);
+    if (this.board) {
+      this.board.root.visible = exteriorVisible;
+      if (exteriorVisible) {
+        const end = this.boardOpen ? 1 : 0;
+        const blend = this.viewTravel ? THREE.MathUtils.lerp(this.viewTravel.boardBlend, end, this.viewBlend) : end;
+        this.board.blend = blend;
+        if (this.boardOpen && !this.viewTravel) this.board.paintReader(this.camera.position.x - this.board.center.x, this.board.center.y - this.camera.position.y);
+      }
+    } else {
+      this.starGroup.visible = exteriorVisible;
+      if (exteriorVisible) this.updateJobs(dt);
+    }
+    if (this.viewTravel && this.viewBlend >= 1) this.viewTravel = null;
+    // The star and bird keep moving even when the mouse is still.
+    if (this.phase === "landscape") this.updateCursor();
+    if (++this.framesSinceHud >= 6) { this.framesSinceHud = 0; this.emit(); }
+    this.renderer.autoClear = true;
+    if (this.entryPaint) {
+      this.entryPaint.draw(this.renderer, this.scene, this.deskModel.entryCamera(pullback, this.camera), 0, this.deskModel);
+    } else {
+      this.renderer.render(this.scene, this.camera);
+    }
+    if (this.held.visible && this.phase === "office") {
+      this.renderer.autoClear = false; this.renderer.clearDepth();
+      this.renderer.render(this.weaponScene, this.weaponCamera);
+    }
+  };
+
+  private snapshot = () => {
+    this.camera.updateMatrixWorld();
+    const project = (v: THREE.Vector3) => { const p = v.clone().project(this.camera); return { x: (p.x + 1) * this.host.clientWidth / 2, y: (1 - p.y) * this.host.clientHeight / 2, visible: p.z < 1 }; };
+    const sortedFrames = [...this.fpsSamples].sort((a, b) => a - b);
+    const pigeon = this.pigeon.snapshot();
+    const computer = this.computer ? { broken: this.computer.broken, visible: this.environment.computerMount.visible, position: this.environment.computerMount.position.toArray(), velocity: this.computer.body.velocity.toArray(), sleepState: this.computer.body.sleepState } : null;
+    const prints = this.physics.hangingObjects.map(({ object, pinned }) => ({ name: object.name, pinned,
+      position: object.getWorldPosition(new THREE.Vector3()).toArray(), ...project(object.getWorldPosition(new THREE.Vector3())) }));
+    const props = this.physics.props.filter(p => p.enabled).map(p => ({ name: p.object.name, position: p.object.position.toArray(), ...project(p.object.position) }));
+    const latte = { iceLeft: this.latte.iceLeft, straw: this.latte.hasStraw, spent: this.latte.spent, lastShot: this.latteEffects.lastShot, cupFlying: this.latteEffects.cupFlying,
+      fill: this.latte.fill, spilled: this.latte.spilled, up: new THREE.Vector3(0, 1, 0).applyQuaternion(this.latteTool.root.quaternion).y,
+      shots: this.latteEffects.shots, hits: this.latteEffects.hits, ...this.latteEffects.counts };
+    const board = this.board ? { center: project(this.board.center), visible: this.board.root.visible,
+      blend: this.board.blend, pan: this.board.pan.toArray() } : null;
+    return { board, equipment: this.equipment.snapshot(project), radioPlaying: this.radioPlaying, latte, returning: [...this.returningTools.keys()].map(t => t.id), prints, props, grabbing: !!this.officeGrab, memes: { shots: this.phoneMemes.launched, hits: this.phoneMemes.hits, active: this.phoneMemes.mesh.count }, jobFilter: this.jobFilter, jobLayout: this.jobLayout, jobsGrid: this.jobLayout === "grid", gridSlots: this.gridSlots, crumble: this.physics.crumbleSnapshot(), pickup: { active: this.pickup.active, progress: this.pickup.progress, position: this.pickup.object?.position.toArray(), heldVisible: this.held.visible }, computer, pigeon: { ...pigeon, screen: project(new THREE.Vector3().fromArray(pigeon.position)) }, exteriorOpen: this.physics.exteriorOpen, shadowsMoving: this.physics.shadowsMoving, vegetation: this.environment.landscape.influenceSnapshot(), vegetationRevision: this.vegetationPointerRevision, fractures: this.physics.fractureSnapshot(), phase: this.phase, weapon: this.weapon, aim: this.pointer.toArray(), gunRotation: this.held.quaternion.toArray(), hammer: { shadowMoving: this.hammer.shadowMoving, visible: this.hammer.root.visible, position: this.hammer.root.position.toArray(), impact: this.hammer.lastImpact }, broken: this.physics.broken, debris: this.physics.debris.length, wallDebris: this.physics.debris.filter(piece => piece.wall).length, effects: this.effects.length, effectDrawCalls: Number(this.flashInstances.visible) + Number(this.dustInstances.visible), bodies: this.physics.world.bodies.length, drawCalls: this.renderer.info.render.calls, triangles: this.renderer.info.render.triangles, frameMs: this.fpsSamples.reduce((a, b) => a + b, 0) / this.fpsSamples.length, frameP95Ms: sortedFrames[Math.floor(sortedFrames.length * 0.95)], camera: this.camera.position.toArray(), cameraRotation: this.camera.quaternion.toArray(), tools: this.tools.map(t => ({ id: t.id, objectVisible: t.root.visible, position: t.root.position.toArray(), home: t.home.toArray(), velocity: t.body?.velocity.toArray(), sleepState: t.body?.sleepState, ...project(t.hit.getWorldPosition(new THREE.Vector3())) })), walls: this.physics.panels.filter(p => !p.broken).map(p => ({ front: p.front, ...project(p.mesh.position) })), stars: this.stars.map(s => ({ ...project(s.mesh.position), key: s.job.key, included: s.included, layoutIndex: s.layoutIndex, scale: s.mesh.scale.x, hover: s.hover, color: s.mesh.material.color.toArray(), glowOpacity: s.glow.material.opacity, position: s.mesh.position.toArray(), home: s.home.toArray(), velocity: s.velocity.toArray(), recovering: s.recovering, dragging: this.starDrag?.star === s })) };
+  };
+
+  private disposeObject(object: THREE.Object3D) {
+    object.traverse(child => { if (child instanceof THREE.Mesh) { child.geometry.dispose(); for (const material of Array.isArray(child.material) ? child.material : [child.material]) { Object.values(material).forEach(v => { if (v instanceof THREE.Texture) v.dispose(); }); material.dispose(); } } });
+  }
+
+  dispose() {
+    if (this.disposed) return;
+    this.computer?.disposeMedia();
+    this.pauseRadio();
+    this.finishOfficeGrab(); this.finishStarDrag(false); this.finishCorpseDrag(false);
+    this.pickup.cancel();
+    this.disposed = true; cancelAnimationFrame(this.raf); this.cleanup.forEach(fn => fn()); this.resizeObserver.disconnect();
+    if (document.pointerLockElement === this.renderer.domElement) document.exitPointerLock();
+    this.renderer.domElement.remove();
+    // Three polls shader programs during async compilation. Keep their GPU
+    // resources alive until that poll ends, including a fast route change/HMR.
+    const release = () => { this.entryPaint?.dispose(); this.physics.dispose(); new Set(this.resources).forEach(resource => resource.dispose()); this.renderer.dispose(); };
+    if (this.shaderWarmups.size) void Promise.allSettled([...this.shaderWarmups]).then(release);
+    else release();
+    delete (this.host as HTMLElement & { breakoutSnapshot?: () => unknown }).breakoutSnapshot;
+  }
+}

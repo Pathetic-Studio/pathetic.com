@@ -4,7 +4,7 @@ import { sanityFetch } from "@/sanity/lib/live";
 
 async function getPagesSitemap(): Promise<MetadataRoute.Sitemap[]> {
   const pagesQuery = groq`
-    *[_type == 'page'] | order(slug.current) {
+    *[_type == 'page' && string::split(slug.current, '/')[0] != 'jobs-breakout'] | order(slug.current) {
       'url': $baseUrl + select(slug.current == 'index' => '', '/' + slug.current),
       'lastModified': _updatedAt,
       'changeFrequency': 'daily',

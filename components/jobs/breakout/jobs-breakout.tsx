@@ -1,0 +1,242 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useContactModal, useNewsletterModal } from "@/components/contact/contact-modal-context";
+import DevFpsCounter from "@/components/dev-fps-counter";
+import { Button } from "@/components/ui/button";
+import { BreakoutChoiceMenu, type BreakoutMenuName } from "./breakout-choice-menu";
+import { JobDetail } from "../job-detail";
+import officeStyles from "../jobs-office-scene.module.css";
+import type { JobsSceneJob } from "../jobs-office-scene";
+import type { BoardStage, BreakoutEngine, JobLayout, Phase } from "./engine";
+import { PostingDetail } from "./noticeboard-detail";
+import { NoticeboardBrowser } from "./noticeboard-browser";
+import { NoticeboardFilters } from "./noticeboard-filters";
+import { allPostings, filterPostings, postingType, type PostingFilters } from "./noticeboard-postings";
+import { boardLocationUrl, boardPathSlug, readBoardLocation, type BoardLocation } from "./noticeboard-location";
+import type { StickerPaper } from "./sticker-paper";
+import styles from "./jobs-breakout.module.css";
+import { cancelMatrixOffice } from "@/lib/matrix-office-passage";
+
+const JOB_LAYOUTS = [
+  { value: "free", label: "Free float" },
+  { value: "grid", label: "Grid" },
+  { value: "overhead", label: "Top-down" },
+] as const satisfies readonly { value: JobLayout; label: string }[];
+
+export default function JobsBreakout({ jobs, radioSource, presentation, initialLocation }: {
+  jobs: JobsSceneJob[]; radioSource: string; presentation: "noticeboard" | "stars"; initialLocation: BoardLocation;
+}) {
+  const noticeboard = presentation === "noticeboard";
+  const boardButton = useRef<HTMLButtonElement>(null);
+  const paper = useRef<StickerPaper | null>(null);
+  const host = useRef<HTMLDivElement>(null), engine = useRef<BreakoutEngine | null>(null), detail = useRef<HTMLElement>(null);
+  const [ready, setReady] = useState(false), [failed, setFailed] = useState(false), [phase, setPhase] = useState<Phase>("ready");
+  const [job, setJob] = useState<JobsSceneJob | null>(() => jobs.find(item => item.slug === initialLocation.slug) ?? null);
+  const [destroyed, setDestroyed] = useState(0);
+  const [jobLayout, setJobLayout] = useState<JobLayout>("free");
+  const [filters, setFilters] = useState<PostingFilters>(initialLocation.filters);
+  const [boardStage, setBoardStage] = useState<BoardStage>("field");
+  const [openMenu, setOpenMenu] = useState<BreakoutMenuName | null>(null);
+  const location = useRef(initialLocation);
+  const teams = useMemo(() => [...new Set(jobs.map(postingType).filter(Boolean))], [jobs]);
+  const postings = useMemo(() => filterPostings(jobs, filters), [jobs, filters]);
+  const filterCount = Number(!!filters.source) + Number(!!filters.team) + Number(!!filters.query.trim());
+  const saveLocation = useCallback((next: BoardLocation, replace = false) => {
+    const url = boardLocationUrl(new URL(window.location.href), next);
+    const fromBoard = next.slug && !location.current.slug && location.current.view === "board";
+    location.current = next;
+    if (url.href !== window.location.href) {
+      if (replace) window.history.replaceState(null, "", url);
+      else window.history.pushState(fromBoard ? { fromNoticeboard: true } : null, "", url);
+    }
+  }, []);
+  const closeJob = useCallback(() => {
+    if (location.current.slug) {
+      if (window.history.state?.fromNoticeboard) { window.history.back(); return; }
+      saveLocation({ view: "board", filters: location.current.filters }, true);
+    }
+    setJob(null);
+  }, [saveLocation]);
+  const changeFilters = (next: PostingFilters) => {
+    if (!engine.current?.setJobFilter(next.team, next)) return;
+    setFilters(next);
+    if (noticeboard) {
+      const previous = location.current.filters;
+      saveLocation({ view: location.current.view, filters: next }, previous.source === next.source && previous.team === next.team);
+    }
+  };
+  const { isOpen: contactOpen } = useContactModal();
+  const { isOpen: newsletterOpen } = useNewsletterModal();
+
+  useEffect(() => {
+    let cancelled = false, loaded = false;
+    const target = host.current!;
+    const onError = () => {
+      if (!cancelled) { cancelMatrixOffice(); setFailed(true); }
+    };
+    const restore = () => {
+      const slug = boardPathSlug(window.location.pathname);
+      if (slug === undefined) return;
+      const selected = jobs.find(item => item.slug === slug);
+      if (slug && !selected) return;
+      const next: BoardLocation = noticeboard ? readBoardLocation(new URLSearchParams(window.location.search), teams, slug) : { view: "office", filters: allPostings };
+      const prior = location.current;
+      const sameBoard = next.view === prior.view && next.filters.source === prior.filters.source &&
+        next.filters.team === prior.filters.team && next.filters.query === prior.filters.query;
+      if (loaded && sameBoard && next.slug === prior.slug) return;
+      location.current = next;
+      if (!sameBoard) setFilters(next.filters);
+      setOpenMenu(null); setJob(selected ?? null);
+      if (loaded && !sameBoard) engine.current?.restoreBoardLocation(next);
+    };
+    restore();
+    if (noticeboard) window.addEventListener("popstate", restore);
+    setReady(false); setFailed(false); setPhase("ready"); setDestroyed(0); setJobLayout("free"); setBoardStage("field");
+    void import("./engine").then(({ BreakoutEngine }) => {
+      if (cancelled) return;
+      try {
+        engine.current = new BreakoutEngine(target, jobs, {
+          entry: () => location.current,
+          ready: () => { if (!cancelled) { loaded = true; setReady(true); } },
+          update: next => {
+            if (cancelled) return;
+            setPhase(next.phase); setDestroyed(next.destroyed); setBoardStage(next.boardStage);
+            if (!loaded || !noticeboard || next.phase === "ready") return;
+            const reading = next.boardStage === "approaching" || next.boardStage === "reading";
+            const view = next.phase === "office" ? "office" : reading ? "board" : "jobs";
+            if (view !== location.current.view) saveLocation({ view, filters: view === "office" ? allPostings : location.current.filters });
+          },
+          job: next => {
+            if (cancelled) return;
+            if (noticeboard) saveLocation({ view: "board", filters: location.current.filters, slug: next.slug });
+            setJob(next);
+          },
+          error: onError,
+        }, radioSource, presentation);
+      } catch { onError(); }
+    }).catch(onError);
+    return () => {
+      cancelled = true; window.removeEventListener("popstate", restore);
+      engine.current?.dispose(); engine.current = null; target.querySelectorAll(":scope > canvas").forEach(c => c.remove());
+    };
+  }, [jobs, radioSource, presentation, noticeboard, teams, saveLocation]);
+
+  useEffect(() => {
+    if (noticeboard) document.title = (job?.title ?? "Jobs") + " — Breakout preview | Pathetic";
+  }, [job, noticeboard]);
+
+  useEffect(() => () => {
+    paper.current?.dispose(); paper.current = null;
+  }, []);
+
+  useEffect(() => {
+    if (ready) engine.current?.setPaused(contactOpen || newsletterOpen);
+  }, [contactOpen, newsletterOpen, ready]);
+
+  useEffect(() => {
+    if (!job || noticeboard || contactOpen || newsletterOpen) return;
+    const position = () => { if (detail.current) engine.current?.positionJobDetail(job, detail.current); };
+    const raf = requestAnimationFrame(() => { position(); detail.current?.querySelector<HTMLButtonElement>("button")?.focus({ preventScroll: true }); });
+    const escape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.repeat) return;
+      event.preventDefault(); event.stopPropagation(); setJob(null);
+    };
+    window.addEventListener("resize", position); window.addEventListener("keydown", escape, true);
+    return () => { cancelAnimationFrame(raf); window.removeEventListener("resize", position); window.removeEventListener("keydown", escape, true); };
+  }, [job, noticeboard, contactOpen, newsletterOpen]);
+
+  const overlayOpen = contactOpen || newsletterOpen || !!job;
+  const progress = phase === "landscape" ? 100 : Math.max(0, Math.min(100, destroyed));
+  const controlsDisabled = !ready || failed || overlayOpen;
+  const autoDestructDisabled = controlsDisabled || phase !== "office";
+  const returningToField = useRef(false);
+  useEffect(() => {
+    if (returningToField.current && boardStage === "field" && phase === "landscape") boardButton.current?.focus({ preventScroll: true });
+    returningToField.current = boardStage === "leaving";
+  }, [boardStage, phase]);
+  useEffect(() => {
+    if (overlayOpen || phase !== "landscape") setOpenMenu(null);
+  }, [overlayOpen, phase]);
+  const changeMenu = useCallback((name: BreakoutMenuName, open: boolean) => {
+    setOpenMenu(current => open ? name : current === name ? null : current);
+  }, []);
+  const chooseLayout = (layout: JobLayout) => {
+    const selected = engine.current?.setJobLayout(layout);
+    if (!selected) return;
+    setJobLayout(selected);
+    if (selected === "overhead") requestAnimationFrame(() => {
+      const meadow = host.current?.parentElement;
+      if (meadow?.dataset.jobLayout === "overhead") meadow.focus({ preventScroll: true });
+    });
+  };
+  const resetRoom = () => {
+    if (controlsDisabled) return;
+    setJob(null); setDestroyed(0); setJobLayout("free"); setFilters(allPostings); setOpenMenu(null);
+    engine.current?.reset();
+  };
+
+  return (
+    <div className={styles.page} data-breakout-preview data-presentation={presentation} data-board-stage={boardStage}>
+      <div className={styles.sceneScroll} data-job-layout={jobLayout} data-overlay-open={overlayOpen}
+        role={jobLayout === "overhead" ? "region" : undefined} aria-label={jobLayout === "overhead" ? "Scrollable job listings" : undefined}
+        tabIndex={jobLayout === "overhead" ? 0 : undefined}>
+        <div ref={host} className={styles.viewport} data-testid="breakout-scene" data-ready={ready} aria-busy={!ready && !failed}>
+          {noticeboard && boardStage === "reading" && <NoticeboardBrowser engine={engine} paper={paper} jobs={postings} filters={filters} activeKey={job?.key} blocked={overlayOpen} />}
+          {job && (noticeboard ? <PostingDetail key={job.key} engine={engine} ready={ready} paper={paper} job={job} onClose={closeJob} /> :
+            <JobDetail ref={detail} job={job} onClose={closeJob} className={styles.jobDetail} />)}
+          {!noticeboard && jobs.map((item, i) => <button key={item.key} hidden data-job-index={i} className={officeStyles.jobLabel} aria-expanded={job?.key === item.key} onClick={() => engine.current?.openJob(item)}>{item.title}</button>)}
+        </div>
+      </div>
+      <div
+        className={styles.controls}
+        role="group"
+        aria-label="Room controls"
+        hidden={overlayOpen || (!ready && noticeboard && initialLocation.view !== "office")}
+        data-disabled={controlsDisabled}
+        data-landscape={phase === "landscape"}
+        onPointerDown={() => engine.current?.stopFiring()}
+        onPointerMove={event => event.stopPropagation()}
+        onPointerUp={event => { event.stopPropagation(); engine.current?.stopFiring(); }}
+        onTouchStart={event => event.stopPropagation()}
+        onTouchEnd={event => event.stopPropagation()}
+        onClick={event => event.stopPropagation()}
+      >
+        {phase === "landscape" ? (
+          <>
+            {noticeboard && boardStage === "reading" && <BreakoutChoiceMenu name="Filter" triggerLabel={filterCount ? `Filter (${filterCount})` : "Filter"}
+              disabled={controlsDisabled} open={openMenu === "Filter" && !overlayOpen} onOpenChange={changeMenu}>
+              <NoticeboardFilters filters={filters} teams={teams} count={postings.length} onChange={changeFilters} />
+            </BreakoutChoiceMenu>}
+            {!noticeboard && <BreakoutChoiceMenu name="Filter" options={[{ value: "", label: "All" }, ...teams.map(team => ({ value: team, label: team }))]}
+              value={filters.team ?? ""} disabled={controlsDisabled} open={openMenu === "Filter" && !overlayOpen} onOpenChange={changeMenu}
+              onSelect={value => changeFilters({ ...allPostings, team: value || null })} />}
+            {noticeboard ? <Button ref={boardButton} type="button" variant="outline" className={`${styles.actionButton} ${styles.boardToggle}`}
+              disabled={controlsDisabled || boardStage === "leaving"} onClick={() => {
+                setOpenMenu(null);
+                engine.current?.setBoardOpen(boardStage === "field");
+              }}>{boardStage === "field" || boardStage === "leaving" ? "View board" : "Back to field"}</Button> :
+              <BreakoutChoiceMenu name="View" options={JOB_LAYOUTS} value={jobLayout} disabled={controlsDisabled}
+                open={openMenu === "View" && !overlayOpen} onOpenChange={changeMenu} onSelect={chooseLayout} />}
+          </>
+        ) : (
+          <>
+            <div className={styles.meter} role="progressbar" aria-label="Destruction" aria-valuemin={0}
+              aria-valuemax={100} aria-valuenow={progress}>
+              <span className={styles.meterValue}>{progress}%</span>
+              <span className={styles.meterLabel}>Destruction</span>
+              <span className={styles.meterTrack}>
+                <span className={styles.meterFill} style={{ transform: `scaleY(${progress / 100})` }} />
+              </span>
+            </div>
+            <Button type="button" variant="outline" className={styles.actionButton} disabled={autoDestructDisabled}
+              onClick={() => engine.current?.autoDestruct()}>See Jobs</Button>
+          </>
+        )}
+        <Button type="button" variant="outline" className={styles.actionButton} disabled={controlsDisabled} onClick={resetRoom}>Reset Room</Button>
+      </div>
+      <DevFpsCounter />
+      {failed && <div className={styles.error} role="status"><a href="/jobs">View open roles</a></div>}
+    </div>
+  );
+}

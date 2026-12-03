@@ -1,0 +1,7 @@
+Reuses the existing approved XP landscape reference from the local marketing-impossible project:
+public/visual/intro-build/xp-landscape-refined.webp
+
+Sky-only crop: source x=0, y=0, width=1562, height=555; no landscape/ground pixels.
+Web asset: xp-daylight-sky.webp, WebP quality 91, original sky resolution retained.
+No new generated artwork or external sky imagery is used.
+Rendered with a rectilinear world-direction projection to preserve cloud proportions.

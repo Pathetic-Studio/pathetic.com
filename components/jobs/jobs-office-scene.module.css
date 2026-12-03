@@ -121,7 +121,11 @@
 }
 
 .detailTitle {
-  margin: 0 2.5rem 0 0;
+  width: calc(100% - 2.5rem);
+}
+
+.detailTitle h2 {
+  margin: 0;
   font-size: clamp(1.65rem, 3vw, 2.4rem);
   font-weight: 950;
   line-height: 0.9;
@@ -145,6 +149,59 @@
 
 .detailCopy p + p {
   margin-top: 0.7rem;
+}
+
+.detailFacts { display: grid; gap: .2rem; margin-top: .65rem; font-size: .94rem; line-height: 1.28; }
+.detailFacts > div { display: flex; align-items: baseline; gap: .35em; }
+.detailFacts dt { flex: none; font-weight: 700; }
+.detailFacts dt::after { content: ":"; }
+.detailFacts dd { margin: 0; }
+.detailDescription { font-size: 1rem; line-height: 1.4; }
+.detailDescription h3 { margin: 1.35rem 0 .5rem; font-size: 1.3rem; line-height: 1.12; font-weight: 700; }
+.detailDescription h4 { margin: .95rem 0 .35rem; font-size: 1.06rem; line-height: 1.18; font-weight: 700; }
+.detailDescription p + p { margin-top: .7rem; }
+.detailDescription ul { list-style: disc outside; padding-inline-start: 1.25em; }
+.detailDescription li + li { margin-top: .28rem; }
+
+.starDivider {
+  display: flex; align-items: center; width: 100%; margin-block: 1em;
+  color: inherit; user-select: none;
+}
+.starDivider > span { flex: 1 1 0; min-width: 0; display: grid; place-items: center; padding-block: .22em; perspective: 700px; }
+.starDivider > span > span {
+  display: block; width: 74%; max-width: 1.9rem; aspect-ratio: 220 / 116; pointer-events: none;
+  background: currentColor; mask: url("/images/case-studies/figma/imgStar3.svg") center / contain no-repeat;
+}
+
+/* Size the noticeboard type to the space beside (or below) the peeled sticker. */
+@container posting-details (min-width: 0px) {
+  .detailTeam, .detailMeta {
+    font-size: clamp(.75rem, calc(.54rem + 1cqi), .9375rem); line-height: 1.2;
+    font-weight: 700; letter-spacing: .075em;
+  }
+  .detailTeam { margin-bottom: .55em; }
+  .detailFacts, .detailMeta {
+    margin: .8em 0 0;
+  }
+  .detailFacts { display: flex; flex-wrap: wrap; gap: .65em 1.8em; font-size: var(--job-reading-size); }
+  .detailFacts > div { display: grid; gap: .14em; }
+  .detailFacts dt { font-size: .72em; line-height: 1.2; text-transform: uppercase; letter-spacing: .065em; }
+  .detailFacts dt::after { content: none; }
+  .detailFacts dd { font-size: .93em; line-height: 1.25; }
+  .detailDescription, .detailCopy {
+    font-size: var(--job-reading-size); font-weight: 400; line-height: 1.47;
+    max-width: 60ch; overflow-wrap: break-word;
+  }
+  .detailDescription > p:first-of-type, .detailCopy > p:first-child { font-size: 1.15em; line-height: 1.32; }
+  .detailCopy > p:first-child { font-weight: 700; }
+  .detailDescription p + p, .detailCopy p + p { margin-top: .8em; }
+  .detailDescription h3 {
+    margin: 1.15em 0 .38em; font-size: 1.62em; line-height: 1.06; letter-spacing: -.025em; text-wrap: balance;
+  }
+  .detailDescription > h3:first-child { margin-top: 0; }
+  .detailDescription h4 { margin: 1.15em 0 .4em; font-size: 1.18em; line-height: 1.16; }
+  .detailDescription h3 + h4 { margin-top: .6em; }
+  .detailDescription li + li { margin-top: .43em; }
 }
 
 .detailLink {
