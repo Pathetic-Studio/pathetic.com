@@ -1,9 +1,11 @@
-/** @type {import('next').NextConfig} */
+// Both image generators read only these two reference folders from public.
+const otherPublicAssets = ['public/!(starter-pack-refs|wojak-refs)/**'];
 
+/** @type {import('next').NextConfig} */
 const nextConfig = {
-  // Meme Booth reads only these two reference folders from public at runtime.
   outputFileTracingExcludes: {
-    '/api/booth/generate': ['public/!(starter-pack-refs|wojak-refs)/**'],
+    '/api/booth/generate': otherPublicAssets,
+    '/api/starter-pack': otherPublicAssets,
   },
   async redirects() {
     return [
