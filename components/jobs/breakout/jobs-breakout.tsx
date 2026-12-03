@@ -33,6 +33,8 @@ export default function JobsBreakout({ jobs, radioSource, presentation, initialL
   const host = useRef<HTMLDivElement>(null), engine = useRef<BreakoutEngine | null>(null), detail = useRef<HTMLElement>(null);
   const [ready, setReady] = useState(false), [failed, setFailed] = useState(false), [phase, setPhase] = useState<Phase>("ready");
   const [job, setJob] = useState<JobsSceneJob | null>(() => jobs.find(item => item.slug === initialLocation.slug) ?? null);
+  const [returningToBoard, setReturningToBoard] = useState(false);
+  const backRequested = useRef(false);
   const [destroyed, setDestroyed] = useState(0);
   const [jobLayout, setJobLayout] = useState<JobLayout>("free");
   const [filters, setFilters] = useState<PostingFilters>(initialLocation.filters);
@@ -52,12 +54,20 @@ export default function JobsBreakout({ jobs, radioSource, presentation, initialL
     }
   }, []);
   const closeJob = useCallback(() => {
-    if (location.current.slug) {
-      if (window.history.state?.fromNoticeboard) { window.history.back(); return; }
+    if (!noticeboard) { setJob(null); return; }
+    if (!location.current.slug || backRequested.current) return;
+    if (window.history.state?.fromNoticeboard) {
+      backRequested.current = true;
+      window.history.back();
+    } else {
       saveLocation({ view: "board", filters: location.current.filters }, true);
+      setReturningToBoard(true);
     }
+  }, [noticeboard, saveLocation]);
+  const finishJobReturn = useCallback(() => {
     setJob(null);
-  }, [saveLocation]);
+    setReturningToBoard(false);
+  }, []);
   const changeFilters = (next: PostingFilters) => {
     if (!engine.current?.setJobFilter(next.team, next)) return;
     setFilters(next);
@@ -76,6 +86,7 @@ export default function JobsBreakout({ jobs, radioSource, presentation, initialL
       if (!cancelled) { cancelMatrixOffice(); setFailed(true); }
     };
     const restore = () => {
+      backRequested.current = false;
       const slug = boardPathSlug(window.location.pathname);
       if (slug === undefined) return;
       const selected = jobs.find(item => item.slug === slug);
@@ -87,7 +98,13 @@ export default function JobsBreakout({ jobs, radioSource, presentation, initialL
       if (loaded && sameBoard && next.slug === prior.slug) return;
       location.current = next;
       if (!sameBoard) setFilters(next.filters);
-      setOpenMenu(null); setJob(selected ?? null);
+      setOpenMenu(null);
+      if (prior.slug && !next.slug && sameBoard && next.view === "board") {
+        setReturningToBoard(true);
+      } else {
+        setReturningToBoard(false);
+        setJob(selected ?? null);
+      }
       if (loaded && !sameBoard) engine.current?.restoreBoardLocation(next);
     };
     restore();
@@ -110,6 +127,7 @@ export default function JobsBreakout({ jobs, radioSource, presentation, initialL
           job: next => {
             if (cancelled) return;
             if (noticeboard) saveLocation({ view: "board", filters: location.current.filters, slug: next.slug });
+            setReturningToBoard(false);
             setJob(next);
           },
           error: onError,
@@ -183,7 +201,8 @@ export default function JobsBreakout({ jobs, radioSource, presentation, initialL
         tabIndex={jobLayout === "overhead" ? 0 : undefined}>
         <div ref={host} className={styles.viewport} data-testid="breakout-scene" data-ready={ready} aria-busy={!ready && !failed}>
           {noticeboard && boardStage === "reading" && <NoticeboardBrowser engine={engine} paper={paper} jobs={postings} filters={filters} activeKey={job?.key} blocked={overlayOpen} />}
-          {job && (noticeboard ? <PostingDetail key={job.key} engine={engine} ready={ready} paper={paper} job={job} onClose={closeJob} /> :
+          {job && (noticeboard ? <PostingDetail key={job.key} engine={engine} ready={ready} paper={paper} job={job}
+            returning={returningToBoard && (failed || (ready && boardStage === "reading"))} onClose={closeJob} onReturned={finishJobReturn} /> :
             <JobDetail ref={detail} job={job} onClose={closeJob} className={styles.jobDetail} />)}
           {!noticeboard && jobs.map((item, i) => <button key={item.key} hidden data-job-index={i} className={officeStyles.jobLabel} aria-expanded={job?.key === item.key} onClick={() => engine.current?.openJob(item)}>{item.title}</button>)}
         </div>
@@ -235,7 +254,7 @@ export default function JobsBreakout({ jobs, radioSource, presentation, initialL
         )}
         <Button type="button" variant="outline" className={styles.actionButton} disabled={controlsDisabled} onClick={resetRoom}>Reset Room</Button>
       </div>
-      <DevFpsCounter />
+      {process.env.NODE_ENV === "development" && <DevFpsCounter />}
       {failed && <div className={styles.error} role="status"><a href="/jobs">View open roles</a></div>}
     </div>
   );

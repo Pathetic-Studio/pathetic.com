@@ -16,7 +16,9 @@ function JobStarDivider() {
     {Array.from({ length: 13 }, (_, index) => <span key={index} aria-hidden="true"
       onPointerEnter={event => { if (event.pointerType !== "touch") flip(event.currentTarget); }}
       onPointerUp={event => { if (event.pointerType === "touch") flip(event.currentTarget); }}>
-      <span />
+      <svg viewBox="0 0 220.184 115.827" fill="currentColor" focusable="false">
+        <path d="M110.092 0L136.081 44.2421L220.184 44.2421L152.144 71.5852L178.133 115.827L110.092 88.4842L42.0514 115.827L68.0407 71.5852L0 44.2421L84.1029 44.2421L110.092 0Z" />
+      </svg>
     </span>)}
   </div>;
 }
@@ -35,7 +37,7 @@ export function JobDetailContents({ job, sourceLabel, title }: { job: JobsSceneJ
   const eyebrow = [sourceLabel, !description && job.team].filter(Boolean).join(" · ");
   return <>
     {eyebrow && <p className={styles.detailTeam}>{eyebrow}</p>}
-    {title ?? <TitleText as="h2" variant="stretched" align="left" stretchScaleX={1} overallScale={1} singleLine="fit"
+    {title ?? <TitleText as="h2" variant="stretched" align="left" stretchScaleX={1} overallScale={1}
       className={styles.detailTitle}>{job.title}</TitleText>}
     {description ? (
       <dl className={styles.detailFacts}>

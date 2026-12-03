@@ -13,14 +13,18 @@ import { boardGrip, StickerFace, type PeelFlight } from "./sticker-face";
 import type { StickerPaper } from "./sticker-paper";
 import styles from "./jobs-breakout.module.css";
 
-type Props = { engine: RefObject<BreakoutEngine | null>; ready: boolean; paper: RefObject<StickerPaper | null>; job: JobsSceneJob; onClose(): void };
+type Props = {
+  engine: RefObject<BreakoutEngine | null>; ready: boolean; paper: RefObject<StickerPaper | null>; job: JobsSceneJob;
+  returning: boolean; onClose(): void; onReturned(): void;
+};
 
-export function PostingDetail({ engine, ready, paper, job, onClose }: Props) {
+export function PostingDetail({ engine, ready, paper, job, returning, onClose, onReturned }: Props) {
   const dialog = useRef<HTMLDialogElement>(null), slot = useRef<HTMLDivElement>(null), lift = useRef<HTMLDivElement>(null);
   const peel = useRef<PeelFlight | null>(null), generated = useRef<HTMLCanvasElement>(null);
   const details = useRef<HTMLDivElement>(null), backing = useRef<HTMLDivElement>(null), close = useRef<HTMLButtonElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
-  const dismiss = useRef(onClose);
+  const scrim = useRef("");
+  const firstEntry = useRef(true);
   const design = postingDesign(job);
   const ratio = design.width / design.height;
   const sourceLabel = postingSource(job) === "pathetic" ? "Pathetic" : "Partner";
@@ -36,6 +40,18 @@ export function PostingDetail({ engine, ready, paper, job, onClose }: Props) {
   }, [engine, ready, job]);
 
   useLayoutEffect(() => {
+    const modal = dialog.current!;
+    modal.showModal();
+    close.current?.focus({ preventScroll: true });
+    scrim.current = getComputedStyle(modal).backgroundColor;
+    firstEntry.current = true;
+    return () => {
+      modal.close();
+      modal.style.removeProperty("background-color");
+    };
+  }, []);
+
+  useLayoutEffect(() => {
     const modal = dialog.current!, holder = slot.current!, card = lift.current!, copy = details.current!;
     const frame = [backing.current!, close.current!];
     const source = () => modal.parentElement?.querySelector<HTMLAnchorElement>(`[data-posting-key="${CSS.escape(job.key)}"]`);
@@ -49,48 +65,40 @@ export function PostingDetail({ engine, ready, paper, job, onClose }: Props) {
       return { x: r.left + r.width / 2 - dest.left - dest.width / 2, y: r.top + r.height / 2 - dest.top - dest.height / 2,
         scale: w / dest.width, rotation: -design.angle * 180 / Math.PI };
     };
-    const grip = boardGrip(source());
-    modal.showModal(); close.current?.focus({ preventScroll: true });
-    const media = matchMedia("(prefers-reduced-motion: reduce)");
-    const scrim = getComputedStyle(modal).backgroundColor;
-    const origin = dock();
-    let closing = false, exit: gsap.core.Timeline | undefined;
-    const entry = gsap.timeline();
-    if (!media.matches) {
-      entry.fromTo(modal, { backgroundColor: "rgba(9,8,13,0)" }, { backgroundColor: scrim, duration: .32, ease: "sine.out" }, 0);
-      entry.fromTo(frame, { opacity: 0 }, { opacity: 1, duration: .28, ease: "sine.out" }, origin ? .08 : 0);
-      if (origin) {
-        gsap.set(card, origin);
-        peel.current?.lift(1.48, grip);
-        entry.to(card, { x: 0, y: 0, scale: 1, rotation: 0, duration: .55, ease: "power3.inOut" }, .02);
-        entry.call(() => peel.current?.land(), [], .55);
-      } else {
-        entry.fromTo(card, { opacity: 0 }, { opacity: 1, duration: .24 }, 0);
-      }
-      entry.fromTo(copy, { opacity: 0, y: 10 }, { opacity: 1, y: 0, duration: .26, ease: "power2.out" }, origin ? .16 : 0);
+    if (matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      if (returning) onReturned();
+      return;
     }
-    dismiss.current = () => {
-      if (closing) return;
-      closing = true; entry.kill();
-      if (media.matches) { onClose(); return; }
-      const dest = dock();
-      exit = gsap.timeline({ onComplete: onClose });
-      exit.to(copy, { opacity: 0, y: 6, duration: .16 }, 0)
+    const grip = boardGrip(source()), position = dock();
+    const timeline = gsap.timeline();
+    if (returning) {
+      timeline.eventCallback("onComplete", onReturned);
+      timeline.to(copy, { opacity: 0, y: 6, duration: .16 }, 0)
         .to(frame, { opacity: 0, duration: .23 }, 0)
-        .to(modal, { backgroundColor: "rgba(9,8,13,0)", duration: dest ? .35 : .2, ease: "sine.inOut" }, 0);
-      if (dest) {
+        .to(modal, { backgroundColor: "rgba(9,8,13,0)", duration: position ? .35 : .2, ease: "sine.inOut" }, 0);
+      if (position) {
         peel.current?.lift(.9, grip);
-        exit.to(card, { ...dest, duration: .38, ease: "power2.inOut" }, 0)
+        timeline.to(card, { ...position, duration: .38, ease: "power2.inOut" }, 0)
           .call(() => peel.current?.lift(0), [], .19);
-      } else exit.to(card, { opacity: 0, duration: .2 }, 0);
-    };
-    return () => {
-      closing = true; entry.kill(); exit?.kill(); dismiss.current = onClose;
-      gsap.set([card, copy, ...frame], { clearProps: "transform,opacity" });
-      modal.style.removeProperty("background-color");
-      modal.close();
-    };
-  }, [job, design, ratio, onClose]);
+      } else timeline.to(card, { opacity: 0, duration: .2 }, 0);
+    } else {
+      // Forward during a return can continue from the sticker's current position.
+      if (firstEntry.current) {
+        firstEntry.current = false;
+        gsap.set(modal, { backgroundColor: "rgba(9,8,13,0)" });
+        gsap.set(frame, { opacity: 0 });
+        gsap.set(copy, { opacity: 0, y: 10 });
+        gsap.set(card, position ? { ...position, opacity: 1 } : { opacity: 0 });
+      }
+      timeline.to(modal, { backgroundColor: scrim.current, duration: .32, ease: "sine.out" }, 0)
+        .to(frame, { opacity: 1, duration: .28, ease: "sine.out" }, position ? .08 : 0)
+        .to(copy, { opacity: 1, y: 0, duration: .26, ease: "power2.out" }, position ? .16 : 0);
+      if (position) peel.current?.lift(1.48, grip);
+      timeline.to(card, { x: 0, y: 0, scale: 1, rotation: 0, opacity: 1, duration: position ? .55 : .24, ease: "power3.inOut" }, position ? .02 : 0);
+      timeline.call(() => peel.current?.land());
+    }
+    return () => { timeline.kill(); };
+  }, [job.key, design.angle, ratio, returning, onReturned]);
 
   return <dialog ref={dialog} aria-label={job.title + " job posting"} className={styles.postingDialog}
     data-active-job={job.key} style={{ "--posting-ratio": ratio, "--posting-panel": job.panelColor ?? "#fffdf7",
@@ -98,14 +106,13 @@ export function PostingDetail({ engine, ready, paper, job, onClose }: Props) {
     onKeyDown={event => {
       if (event.key !== "Escape") return;
       event.preventDefault(); event.stopPropagation();
-      if (!event.repeat) dismiss.current();
+      if (!event.repeat) onClose();
     }}
-    onCancel={event => { event.preventDefault(); dismiss.current(); }}
-    onClose={event => { if (!event.currentTarget.open && event.currentTarget.isConnected) onClose(); }}
-    onClick={event => { if (event.target === event.currentTarget) dismiss.current(); }}>
+    onCancel={event => { event.preventDefault(); onClose(); }}
+    onClick={event => { if (event.target === event.currentTarget) onClose(); }}>
     <article className={styles.postingSpread} aria-labelledby={titleId}>
       <div ref={backing} className={styles.postingBacking} aria-hidden="true" />
-      <XButton ref={close} aria-label="Close job details" className={styles.postingClose} onClick={() => dismiss.current()} />
+      <XButton ref={close} aria-label="Close job details" className={styles.postingClose} onClick={onClose} />
       <div ref={slot} className={styles.postingSlot} data-peeled-sticker>
         <div ref={lift} className={styles.postingLift}>
           <StickerFace jobKey={job.key} design={design} paper={paper} flight={peel} canvasRef={generated} />
@@ -115,7 +122,7 @@ export function PostingDetail({ engine, ready, paper, job, onClose }: Props) {
         <div className={styles.postingReader}>
           <div ref={scrollRef} id={copyId} className={styles.postingCopy} tabIndex={0} role="region" aria-labelledby={titleId}>
             <JobDetailContents job={job} sourceLabel={sourceLabel} title={
-              <TitleText id={titleId} as="h2" variant="stretched" size="display" align="left" overallScale={1} singleLine="condense"
+              <TitleText id={titleId} as="h2" variant="stretched" size="display" align="left" overallScale={1}
                 className={styles.postingTitle}>{job.title}</TitleText>
             } />
           </div>

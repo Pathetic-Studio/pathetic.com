@@ -5,6 +5,7 @@ import { ContactModalProvider } from "@/components/contact/contact-modal-context
 import ContactModal from "@/components/contact/contact-modal";
 import NewsletterModal from "@/components/newsletter/newsletter-modal";
 import TransitionShell from "@/components/layout/transition-shell";
+import { BOARD_PATH } from "@/components/jobs/breakout/noticeboard-location";
 
 /** The regular site navigation, without adding a scrolling wrapper to the scene. */
 export default function JobsBreakoutLayout({ children }: { children: ReactNode }) {
@@ -15,7 +16,7 @@ export default function JobsBreakoutLayout({ children }: { children: ReactNode }
         <ContactModal />
         <NewsletterModal />
         <main>
-          <TransitionShell>
+          <TransitionShell historyScope={BOARD_PATH}>
             <div id="page-content-root">{children}</div>
           </TransitionShell>
         </main>

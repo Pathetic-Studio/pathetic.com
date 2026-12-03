@@ -4,7 +4,6 @@ import { MEME_PHONE, type Resource } from "./weapons";
 
 /** Camera-facing homepage cutouts share one texture, one draw and a bounded pool. */
 export class PhoneMemes {
-  readonly ready: Promise<void>;
   readonly mesh: THREE.InstancedMesh;
   launched = 0;
   hits = 0;
@@ -17,9 +16,7 @@ export class PhoneMemes {
   private ray = new THREE.Raycaster();
 
   constructor(scene: THREE.Scene, resources: Resource[]) {
-    const manager = new THREE.LoadingManager();
-    this.ready = new Promise((resolve, reject) => { manager.onLoad = resolve; manager.onError = url => reject(new Error(url)); });
-    const map = new THREE.TextureLoader(manager).load("/images/jobs-breakout/phone-memes.webp");
+    const map = new THREE.TextureLoader().load("/images/jobs-breakout/phone-memes.webp");
     map.colorSpace = THREE.SRGBColorSpace;
     const geometry = new THREE.PlaneGeometry(1, 1);
     geometry.setAttribute("memeTile", this.tiles.setUsage(THREE.DynamicDrawUsage));

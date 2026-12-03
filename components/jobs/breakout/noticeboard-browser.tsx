@@ -119,7 +119,7 @@ export function NoticeboardBrowser({ engine, paper, jobs, filters, activeKey, bl
           {members.map(job => {
             const design = postingDesign(job);
             const url = boardLocationUrl(new URL(window.location.href), { view: "board", filters, slug: job.slug });
-            return <a href={url.pathname + url.search + url.hash} key={job.key} className={styles.postingButton} data-posting-key={job.key}
+            return <a href={url.pathname + url.search + url.hash} key={job.key} className={styles.postingButton} data-posting-key={job.key} data-transition-ignore
               draggable={false} data-mount={design.print ? "adhesive" : "pin"} aria-label={job.title} aria-haspopup="dialog" aria-expanded={activeKey === job.key}
               onFocus={event => {
                 focusedPosting.current = event.currentTarget;

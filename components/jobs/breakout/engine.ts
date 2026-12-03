@@ -438,14 +438,31 @@ export class BreakoutEngine {
 
   private async prepare() {
     try {
+      const initialView = this.callbacks.entry().view;
       const city = matrixCityView();
-      if (this.callbacks.entry().view === "office" && !this.reducedMotion && matrixOfficeWaiting() && city) {
+      if (initialView === "office" && !this.reducedMotion && matrixOfficeWaiting() && city) {
         this.entryPaint = new MatrixOfficePaint(this.renderer, this.deskModel.root.position, city);
       }
-      await Promise.all([
-        this.deskModel.ready, this.environment.office.ready, this.phoneMemes.ready, this.loadComputer(), this.loadPistol(), this.loadHammer(), this.environment.landscape.ready,
+      const landscapeArt = this.environment.landscape.ready.catch(error => console.warn("Could not load a meadow texture", error));
+      const roomAssets = Promise.all([
+        this.deskModel.ready, this.loadComputer().catch(error => console.warn("Could not load the office monitor", error)),
+        this.loadPistol(), this.loadHammer(),
+        initialView === "jobs" && landscapeArt,
+        this.entryPaint && this.environment.office.ready,
         this.entryPaint && this.compileScene(this.entryPaint.scene, this.entryPaint.camera),
       ]);
+      if (initialView === "office" && !this.entryPaint) {
+        // Paint the room at its entry pose while the desk objects load and before their drop animation.
+        this.environment.landscape.update(0, false);
+        this.starGroup.visible = false;
+        this.camera.rotation.set(this.pitch, this.yaw, 0);
+        this.lighting.update(this.camera.position.z, this.physics.broken, true);
+        for (const tool of this.tools) tool.root.visible = false;
+        this.renderer.render(this.scene, this.camera);
+        this.renderer.domElement.dataset.firstFrame = "true";
+        for (const tool of this.tools) tool.root.visible = true;
+      }
+      await roomAssets;
       if (this.disposed) return;
       if (this.deskModel.root.visible) this.physics.addProp(this.deskModel.root, this.deskModel.half, .95);
       this.addToolPhysics();
@@ -454,6 +471,7 @@ export class BreakoutEngine {
         this.restoreBoardLocation(entry);
         this.renderer.autoClear = true;
         this.renderer.render(this.scene, this.camera);
+        this.renderer.domElement.dataset.firstFrame = "true";
         this.callbacks.ready();
         return;
       }
@@ -464,10 +482,8 @@ export class BreakoutEngine {
         await this.entryPaint.warmRoom(this.renderer, this.scene, this.camera, this.compileScene, "travel");
         if (this.disposed) return;
       }
-      // Direct entry warms both environments. During Matrix travel only the
-      // room is visible, so the landscape can compile once the camera lands.
-      this.environment.landscape.update(0, !this.entryPaint);
-      if (this.board) this.board.root.visible = !this.entryPaint;
+      this.environment.landscape.update(0, false);
+      if (this.board) this.board.root.visible = false;
       this.hammer.setActive(true);
       this.held.visible = true;
       this.toolModels.forEach(model => this.held.add(model));
@@ -493,26 +509,9 @@ export class BreakoutEngine {
         try { renderer.render(scene, camera); }
         finally { renderer.setScissor(originalScissor); renderer.setScissorTest(originalScissorTest); }
       };
-      if (this.entryPaint) {
-        this.landscapeWarmupPending = true;
-      } else {
-        const outdoorCamera = this.camera.clone();
-        outdoorCamera.position.set(0, 3.25, -5.8);
-        outdoorCamera.lookAt(0, terrainHeight(0, LANDSCAPE_STAR_Z) + 2.8, LANDSCAPE_STAR_Z);
-        this.lighting.update(-7);
-        this.renderer.autoClear = true;
-        warmFrame(this.scene, outdoorCamera);
-        this.lighting.update(LANDSCAPE_ARRIVAL_Z);
-        await this.compileScene(this.environment.landscape.root, this.camera, this.scene);
-        if (this.disposed) return;
-        outdoorCamera.position.set(0, terrainHeight(0, LANDSCAPE_ARRIVAL_Z) + LANDSCAPE_EYE_HEIGHT, LANDSCAPE_ARRIVAL_Z);
-        outdoorCamera.lookAt(0, terrainHeight(0, LANDSCAPE_STAR_Z) + 2.8, LANDSCAPE_STAR_Z);
-        warmFrame(this.scene, outdoorCamera);
-        this.lighting.update(this.camera.position.z);
-      }
+      this.landscapeWarmupPending = true;
       if (!this.disposed) {
-        // The canvas remains behind the loading veil. Submit one real draw so
-        // fracture buffers and textures upload before a player's first hit.
+        // Upload fracture buffers before the first interaction.
         this.renderer.autoClear = true;
         warmFrame(this.scene, this.camera);
         this.renderer.autoClear = false; this.renderer.clearDepth();
@@ -1645,7 +1644,10 @@ export class BreakoutEngine {
     }
     this.time += dt; this.frame++;
     if(this.returningTools.size) this.updateToolReturns();
-    this.fpsSamples.push(rawDt * 1000); if (this.fpsSamples.length > 180) this.fpsSamples.shift();
+    if (process.env.NODE_ENV === "development") {
+      this.fpsSamples.push(rawDt * 1000);
+      if (this.fpsSamples.length > 180) this.fpsSamples.shift();
+    }
     this.updateAutoDestruction();
     this.updateToolDrop();
     if (this.active && this.phase !== "escaping" && this.jobLayout !== "overhead" && !this.boardOpen && !this.viewTravel &&

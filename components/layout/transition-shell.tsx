@@ -304,8 +304,10 @@ function NavigationLinks() {
 
 export default function TransitionShell({
   children,
+  historyScope,
 }: {
   children: React.ReactNode;
+  historyScope?: string;
 }) {
   const pageRef = useRef<HTMLDivElement | null>(null);
   const pathname = usePathname();
@@ -315,7 +317,11 @@ export default function TransitionShell({
 
   useEffect(() => {
     const onHistoryNavigate = () => {
-      if (window.location.pathname === currentPathRef.current) return;
+      const from = currentPathRef.current;
+      const to = window.location.pathname;
+      if (from === to) return;
+      // A scene can own several URLs and animate its own history changes.
+      if (historyScope && [from, to].every(path => path === historyScope || path?.startsWith(historyScope + "/"))) return;
       const page = pageRef.current;
       if (!page) return;
       markClientNav();
@@ -330,7 +336,7 @@ export default function TransitionShell({
     window.addEventListener("popstate", onHistoryNavigate, true);
     return () =>
       window.removeEventListener("popstate", onHistoryNavigate, true);
-  }, []);
+  }, [historyScope]);
 
   useLayoutEffect(() => {
     if (!historyRevealPendingRef.current || !pageRef.current) return;

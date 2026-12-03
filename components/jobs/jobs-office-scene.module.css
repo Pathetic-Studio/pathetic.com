@@ -168,9 +168,9 @@
   color: inherit; user-select: none;
 }
 .starDivider > span { flex: 1 1 0; min-width: 0; display: grid; place-items: center; padding-block: .22em; perspective: 700px; }
-.starDivider > span > span {
-  display: block; width: 74%; max-width: 1.9rem; aspect-ratio: 220 / 116; pointer-events: none;
-  background: currentColor; mask: url("/images/case-studies/figma/imgStar3.svg") center / contain no-repeat;
+.starDivider svg {
+  display: block; width: 74%; max-width: 1.9rem; height: auto; aspect-ratio: 220 / 116;
+  transform-origin: center; pointer-events: none;
 }
 
 /* Size the noticeboard type to the space beside (or below) the peeled sticker. */

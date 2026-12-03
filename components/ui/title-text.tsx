@@ -405,6 +405,7 @@ export default function TitleText({
         className,
       )}
       style={{
+        ["--tt-scale-x" as string]: scaleX,
         ...(fitLine ? { overflowX: "clip", minWidth: 0 } : {}),
         ...(measuredHeight != null ? { height: `${measuredHeight}px` } : {}),
         opacity: isReady ? 1 : 0,
