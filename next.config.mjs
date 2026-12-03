@@ -1,6 +1,10 @@
 /** @type {import('next').NextConfig} */
 
 const nextConfig = {
+  // Meme Booth reads only these two reference folders from public at runtime.
+  outputFileTracingExcludes: {
+    '/api/booth/generate': ['public/!(starter-pack-refs|wojak-refs)/**'],
+  },
   async redirects() {
     return [
       {
