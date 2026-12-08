@@ -28,7 +28,15 @@ try {
   }
   const { OfficeDestruction } = await import(pathToFileURL(path.join(temporary, 'destruction.mjs')));
   const { loadOfficeProps } = await import(pathToFileURL(path.join(temporary, 'office-props.mjs')));
-  const scene = new THREE.Scene(), physics = new OfficeDestruction(scene, 80), resources = [];
+  const impacts = {
+    listening: true, hits: 0, material: null, isBreak: false, drops: [], pours: [], tick: 0,
+    strike(material, _point, _power, isBreak) { this.hits++; this.material = material; this.isBreak = isBreak; },
+    rubble(point, strength) { this.pours.push({ at: this.tick, point: point.clone(), strength }); },
+    land(material, point, speed, mass, carpet) {
+      if (this.recordDrops) this.drops.push({ material, x: point.x, y: point.y, speed, mass, carpet });
+    },
+  };
+  const scene = new THREE.Scene(), physics = new OfficeDestruction(scene, 80, impacts), resources = [];
   for (const [index, panel] of physics.panels.entries()) {
     for (const shape of [panel.body.shapes[0], ...panel.fragments.map(piece => piece.shape)]) {
       const reference = new CANNON.ConvexPolyhedron({ vertices: shape.vertices, faces: shape.faces });
@@ -401,6 +409,7 @@ try {
     physics.reset();
     const panel = physics.panels.filter(item => item.front).sort((a, b) => a.mesh.position.distanceToSquared(new THREE.Vector3(0, 2.4, -6)) - b.mesh.position.distanceToSquared(new THREE.Vector3(0, 2.4, -6)))[0];
     const contact = panel.mesh.position.clone(), countBefore = physics.world.bodies.length, timeBefore = physics.world.time;
+    impacts.pours.length = 0;
     physics.hit(panel.mesh, contact, new THREE.Vector3(0, 0, -1), .5, 0);
     assert(!panel.broken && physics.crumbleSnapshot().active === 4, 'A small rear-wall hit must shed plaster before the main slab breaks');
     assert.equal(physics.world.bodies.length, countBefore, 'Small chips must add no Cannon bodies or contact pairs');
@@ -408,6 +417,7 @@ try {
     assert(chips.every(crumb => Math.abs(crumb.position.x - contact.x) <= .1 && Math.abs(crumb.position.y - contact.y) <= .09 && crumb.position.z > -5.9), 'Chips must start at the actual wall impact, on the room-facing surface');
     const initial = chips.map(crumb => crumb.position.clone());
     for (let frame = 0; frame < Math.ceil(2.7 * fps); frame++) {
+      impacts.tick = frame / fps;
       physics.step(1 / fps);
       for (let index = 0; index < chipBatch.count; index++) {
         const matrix = new THREE.Matrix4(); chipBatch.getMatrixAt(index, matrix);
@@ -420,6 +430,11 @@ try {
     }
     assert(chips.every((crumb, index) => crumb.settled && crumb.grounded && crumb.position.y < .1 && crumb.position.distanceTo(initial[index]) > 1), 'Chips must fall, bounce and settle on the floor');
     assert.equal(physics.world.time, timeBefore, 'Small crumble must not wake the main room solver');
+    assert(impacts.pours.length > 0 && impacts.pours.length <= 3, 'A sprinkle of chips has a few landing sounds even with Cannon asleep');
+    assert(impacts.pours.every((pour, i, pours) =>
+      pour.at > .3 && pour.at < 1.7 && pour.point.y < .09 && pour.point.z < -4 &&
+      pour.strength > 0 && pour.strength < 1 && (!i || pour.at - pours[i - 1].at >= .14)),
+    'The grit tail follows actual floor contacts at a bounded cadence and dies away');
     assert.equal(physics.crumbleSnapshot().drawCalls, 1);
     for (let frame = 0; frame < fps; frame++) physics.step(1 / fps);
     assert.equal(physics.crumbleSnapshot().active, 0); assert(!chipBatch.visible);
@@ -468,10 +483,19 @@ try {
   assert.equal(physics.crumbleSnapshot().active, physics.crumbleSnapshot().limit, 'Repeated hits must reuse the bounded chip pool');
   assert.equal(physics.debris.length, rearPanels.reduce((sum, panel) => sum + panel.fragments.length, 0), 'Crumble must preserve every existing large irregular shard');
   assert.equal(physics.world.bodies.length, largeCountBefore - 1 + physics.panels.filter(p => p.front && !p.broken).length + physics.debris.length, 'Only the original large shards may consume physics bodies');
+  impacts.pours.length = 0;
+  for (let i = 0; i < 150; i++) { impacts.tick = i / 60; physics.step(1 / 60); }
+  assert(impacts.pours.some(p => p.strength > .5), 'A wall collapse produces a heavier shower than a small chip');
+  assert(impacts.pours.every((p, i, pours) => !i || p.at - pours[i - 1].at >= .14));
   physics.clearWallDebris(); assert.equal(physics.crumbleSnapshot().active, 0, 'Outdoor wall cleanup must remove lingering crumble too');
   physics.reset(); assert.equal(physics.world.bodies.length, baseBodies);
 
-  physics.reset(); destroy('Drawer pedestal bottom');
+  physics.reset();
+  const beforePedestal = impacts.hits;
+  destroy('Drawer pedestal bottom');
+  assert.equal(impacts.hits, beforePedestal + 1, 'Hear the initial pedestal strike at contact');
+  for (let i = 0; i < 18; i++) physics.step(1 / 60);
+  assert.equal(impacts.hits, beforePedestal + 2, 'The falling shelves must make one separate structural break when they sag');
   assert.equal(physics.exteriorOpen, false, 'Collapsing furniture must not reveal the landscape');
   const earlierDebris = [...physics.debris];
   const opening = physics.panels.filter(panel => panel.front && panel.mesh.position.x + panel.mesh.geometry.boundingBox.min.x < 1.5 && panel.mesh.position.x + panel.mesh.geometry.boundingBox.max.x > -1.5);
@@ -550,8 +574,15 @@ try {
   const noteSupport = doodle.parent, photoSupport = photo.parent;
   const photoPose = photo.matrixWorld.clone(), notePose = doodle.matrixWorld.clone();
   const hitPoint = doodle.localToWorld(new THREE.Vector3(.08, .06, .001));
-  assert.equal(prints.length, 9);
+  assert.equal(prints.length, 10);
   assert(prints.every(p => p.pinned) && physics.world.constraints.length === 0, 'Mounted prints need no live bodies or joints');
+  const notice = prints.find(({ object }) => object.name === 'Break Free notice').object;
+  const noticeWall = notice.parent;
+  assert(noticeWall.userData.panel.front, 'The notice must be attached to the actual rear wall');
+  physics.hit(noticeWall, noticeWall.position, new THREE.Vector3(0, 0, -1), 5, 0);
+  assert.equal(notice.parent, scene, 'Destroying its wall releases the notice');
+  physics.reset();
+  assert.equal(notice.parent, noticeWall, 'Reset rehanges the notice');
   assert(physics.beginGrab(campaignNote.children[0], campaignNote.getWorldPosition(new THREE.Vector3())));
   assert.equal(campaignNote.parent, scene);
   physics.reset();
@@ -563,6 +594,7 @@ try {
   physics.moveGrab(hitPoint.clone().add(new THREE.Vector3(.45, .25, .8)));
   for (let i = 0; i < 24; i++) physics.step(1 / 60);
   assert(doodle.getWorldPosition(new THREE.Vector3()).distanceTo(hitPoint) > .35);
+  assert.equal(physics.grabbedOnSupport, false, 'A note suspended by the pointer has no landing sound on release');
   physics.endGrab(); assert.equal(physics.world.constraints.length, 0);
   assert.equal(physics.broken, 0, 'Peeling a Post-it should leave the cubicle intact');
   physics.hit(photo.children[0], photo.getWorldPosition(new THREE.Vector3()), new THREE.Vector3(0, 0, -1), 2, 0);
@@ -600,7 +632,9 @@ try {
   assert(physics.canGrab(chair), 'The swivel chair picks up at the hit point');
   const chairHome = chair.position.clone();
   assert(physics.beginGrab(chair, chairHome.clone().add(new THREE.Vector3(0, .23, .05))));
-  physics.step(1 / 60); physics.endGrab();
+  for (let i = 0; i < 15; i++) physics.step(1 / 60);
+  assert.equal(physics.grabbedOnSupport, true, 'Releasing the grounded chair can make one quiet placement sound');
+  physics.endGrab();
   for (let frame = 0; frame < 240; frame++) physics.step(1 / 60);
   assert(chair.position.distanceTo(chairHome) < .4, 'A tap on the chair must leave it grounded: '+chair.position.toArray());
   physics.reset(); equipment.reset();
@@ -610,8 +644,11 @@ try {
   for (let round = 0; round < 2; round++) {
     const stops = radioStops;
     const direction = new THREE.Vector3(0, -.1, -1).normalize();
+    const beforeCopier = impacts.hits;
     physics.hit(printer, printer.position, direction, 5, 0);
     physics.hit(printer, printer.position, direction, 5, 0);
+    assert.equal(impacts.hits, beforeCopier + 1, 'A retired copier cannot repeat its breaking sound');
+    assert(impacts.material === 'plastic' && impacts.isBreak);
     assert.equal(physics.broken, 1, 'Repeated hits on a retired printer cannot duplicate debris');
     const sheets = physics.props.filter(p => p.enabled && p.object.name.startsWith('Printed sheet'));
     assert.equal(sheets.length, 8);
@@ -693,6 +730,7 @@ try {
     const glass = aim.intersectObject(mount, true)[0];
     assert(glass.object.material.isMeshBasicMaterial, 'The intact opening is covered by the reel glass');
     crt.play(); physics.hit(glass.object, glass.point, aim.ray.direction, 2, 0);
+    assert(impacts.material === 'glass' && impacts.isBreak, 'The screen must sound like glass at the moment it breaks');
     assert(crt.broken && video.paused && mount.visible && crt.body.world && !glass.object.parent);
     assert.equal(crt.body.shapes.length, allShapes - 1, 'Smashing the screen removes its contact plate');
     assert(physics.debris.length && physics.debris.every(d => d.mesh.name === 'CRT glass shard'), 'A screen hit leaves the housing on the desk');
@@ -703,7 +741,9 @@ try {
       `Recess depth from the glass should match the cabinet. Rendered ${rear.distance - glass.distance}, physical ${physical.distance - glass.distance}`);
     assert(physics.canGrab(rear.object));
     const count = physics.debris.length;
+    const beforeStaleGlass = impacts.hits;
     physics.hit(glass.object, glass.point, aim.ray.direction, 2, 0);
+    assert.equal(impacts.hits, beforeStaleGlass);
     assert.equal(physics.debris.length, count, 'A stale hit on the ejected glass cannot demolish the shell');
     physics.hit(rear.object, rear.point, aim.ray.direction, 2, 0);
     assert(!mount.visible && !crt.body.world && physics.debris.some(d => d.mesh.name === 'CRT casing shard'));
@@ -750,6 +790,34 @@ try {
     assert.equal(physics.world.bodies.length, fullyEquipped + 1);
   }
   crt.disposeMedia(); assert(!video.src && video.paused);
+  // Exercise a real floor contact and the swept tabletop with the same object.
+  impacts.recordDrops = true;
+  const dropPhone = (x, y, z) => {
+    impacts.drops.length = 0;
+    physics.releaseProp(phone.userData.propBody, new THREE.Vector3(x, y, z), new THREE.Quaternion(), 1, new THREE.Vector3());
+    for (let frame = 0; frame < 150; frame++) physics.step(1 / 60);
+    return impacts.drops.filter(hit => hit.material === 'metal' && hit.mass === .22);
+  };
+  const low = dropPhone(4, .4, 2.7), high = dropPhone(4, 2.6, 2.7);
+  assert(low[0]?.carpet && high[0]?.carpet && high[0].speed > 2 * low[0].speed);
+  assert(Math.abs(high[0].x - 4) < .2 && Math.abs(high[0].y) < .08, 'Pan and damping must use the actual floor contact');
+  const deskLandings = dropPhone(-1.54, layout.tableY + .65, -.9);
+  assert(deskLandings.some(hit => !hit.carpet && hit.y > layout.tableY - .09), 'Dropping onto the desk produces a hard-surface impact');
+  impacts.drops.length = 0;
+  for (let frame = 0; frame < 120; frame++) physics.step(1 / 60);
+  assert.equal(impacts.drops.length, 0, 'Settled contact manifolds are silent');
+  const wall = physics.panels.find(panel => panel.front && !panel.broken);
+  physics.hit(wall.mesh, wall.mesh.position, direction, .5, 0);
+  assert(impacts.material === 'plaster' && !impacts.isBreak, 'A dent and a fracture must sound different');
+  physics.hit(wall.mesh, wall.mesh.position, direction, 2, 0);
+  assert(impacts.material === 'plaster' && impacts.isBreak);
+  const top = scene.getObjectByName('Desktop back 1');
+  physics.hit(top, top.getWorldPosition(new THREE.Vector3()), direction, 3, 0);
+  assert(impacts.material === 'wood' && impacts.isBreak);
+  const beforeBreach = impacts.hits;
+  physics.openExit();
+  assert.equal(impacts.hits, beforeBreach + 1, 'Opening many wall panels together produces one main crack');
+  console.log('Office impact checks passed for CRT glass, copier, desk landings, carpet, drop energy and sleeping bodies.');
   physics.dispose(); resources.forEach(resource => resource.dispose()); monitor.geometry.dispose(); monitor.material.dispose();
   assert.equal(physics.world.bodies.length, 0);
   assert.equal(failures.length, 0, failures[0]);

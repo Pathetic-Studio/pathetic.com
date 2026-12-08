@@ -32,6 +32,7 @@ const makeState = (compact, reducedMotion) => ({
   phase: 'office', time: 0, landscapeArrival: -1, escapeStart: 0,
   escapePath: null, escapeQuaternion: new THREE.Quaternion(), stars: [], tools: [], effects: [],
   equipment: { reset: noop }, radioSound: { currentTime: 0 }, resumeOfficeMedia: noop, pauseOfficeMedia: noop, pauseRadio: noop,
+  impactAudio: { quiet: noop },
   physics: { reset: noop, openExit: noop, clearWallDebris: noop, blockedAt: () => false },
   environment: { landscape: { resetInfluence: noop }, ceiling: new THREE.Group() }, host: { dataset: {} },
   hammer: { setActive: noop, reset: noop }, pickup: { cancel: noop }, renderer: { domElement: { focus: noop } },
@@ -98,6 +99,34 @@ for (const fps of [30, 60, 120]) for (const [compact, reducedMotion] of [[false,
   }
 }
 console.log(`Camera arrival passed: 30/60/120fps, actual escape with stationary/changing pointers, opposite office offsets, compact/reduced motion and reset/replay. First-frame displacement ${(maximumFirstStep * 1000).toFixed(3)}mm; turn ${(maximumFirstTurn * 180 / Math.PI).toFixed(4)} degrees.`);
+
+for (const fps of [30, 60, 120]) for (const reduced of [true, false]) {
+  const dt = 1 / fps, state = makeState(false, reduced);
+  run(reset, state, dt);
+  const center = new THREE.Vector3(0, 2.5, -20.25);
+  const reader = center.clone().add(new THREE.Vector3(.14, .18, 2.2));
+  state.escapeToBoard = true;
+  state.board = { center, cameraPosition: out => out.copy(reader) };
+  state.cameraOrientation = new THREE.Quaternion();
+  const arrivals = [];
+  state.emit = () => arrivals.push([state.phase, !!state.boardOpen]);
+  run(escape, state, dt);
+  let crossedField = false;
+  while (state.phase === 'escaping') {
+    const z = state.camera.position.z;
+    state.time += dt;
+    run(cameraStep, state, dt);
+    if (z >= arrivalZ && state.camera.position.z < arrivalZ) {
+      crossedField = true;
+      assert((z - state.camera.position.z) / dt > 2, 'Pass the old field stop at travelling speed');
+    }
+  }
+  assert(crossedField && state.boardOpen);
+  assert.deepEqual(arrivals, [['escaping', false], ['landscape', true]], 'The readable board is the only destination');
+  assert(state.camera.position.distanceTo(reader) < 1e-9);
+  assert(state.camera.quaternion.angleTo(new THREE.Quaternion()) < 1e-7, 'Arrive exactly at the live reader orientation');
+}
+console.log('Direct noticeboard arrival passed with normal and reduced motion at 30/60/120 Hz.');
 
 const deskSource = await fs.readFile(path.join(root, 'components/jobs/breakout/matrix-desk-model.ts'), 'utf8');
 const deskAst = ts.createSourceFile('desk.ts', deskSource, ts.ScriptTarget.Latest, true);

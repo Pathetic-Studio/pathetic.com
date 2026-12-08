@@ -51,6 +51,13 @@ export function findToolLanding(physics: OfficeDestruction, camera: THREE.Perspe
     bestCost = cost;
     best = probe.clone();
   };
+  // The display sits in a real gap, often between the monitor and radio.
+  // Nearby furniture can overhang that exact spot. Probe around it as well.
+  const previous = prop.object.position;
+  consider(previous.x, previous.z);
+  for (const dx of [0, -.22, .22]) for (const dz of [0, -.22, .22]) {
+    consider(prop.home.x + dx, prop.home.z + dz);
+  }
   for (const turn of [0, -0.8, 0.8, -1.65, 1.65, Math.PI]) {
     const sin = Math.sin(yaw + turn),
       cos = Math.cos(yaw + turn);

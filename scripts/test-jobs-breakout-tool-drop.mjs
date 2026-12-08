@@ -35,13 +35,14 @@ async function loadGeometryModel(relativePath) {
 
 try {
   await fs.symlink(path.join(root, 'node_modules'), path.join(temporary, 'node_modules'), 'dir');
-  for (const name of ['fracture-geometry', 'wall-fracture', 'office-finish', 'destruction', 'office-props', 'weapons', 'tool-landing']) {
+  for (const name of ['fracture-geometry', 'wall-fracture', 'office-finish', 'destruction', 'office-props', 'office-equipment', 'stereo-waves', 'weapons', 'tool-landing']) {
     const source = await fs.readFile(path.join(root, 'components/jobs/breakout', `${name}.ts`), 'utf8');
     const output = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2020 } }).outputText.replace(/from "\.\/([^"]+)"/g, 'from "./$1.mjs"');
     await fs.writeFile(path.join(temporary, `${name}.mjs`), output);
   }
   const { OfficeDestruction } = await import(pathToFileURL(path.join(temporary, 'destruction.mjs')));
   const { loadOfficeProps } = await import(pathToFileURL(path.join(temporary, 'office-props.mjs')));
+  const { OfficeEquipment } = await import(pathToFileURL(path.join(temporary, 'office-equipment.mjs')));
   const { findToolLanding } = await import(pathToFileURL(path.join(temporary, 'tool-landing.mjs')));
   const { fitPortfolioPistol, createWeapon, hammerColliderParts } = await import(pathToFileURL(path.join(temporary, 'weapons.mjs')));
   const gun = await loadGeometryModel('public/models/jobs-breakout/pistol.glb');
@@ -203,6 +204,33 @@ try {
     physics.reset(); physics.openExit(2.4);
     release(new THREE.Vector3(0, 2.45, -6.4), orientation, new THREE.Vector3(0, 0, -2), new THREE.Vector3(0, 2.45, -5.2));
     assert(hammerProp.group.position.z < -6.35, 'An open wall must have no invisible collision barrier');
+
+    physics.reset();
+    new OfficeEquipment(scene, physics, resources, layout.tableY, () => {});
+    // The miniature city's base occupies the tempting return near the left edge.
+    const cityBase = new THREE.Mesh(new THREE.BoxGeometry(.73, .035, .82), pickupMaterial);
+    cityBase.position.set(-1.60, layout.tableY + .035 / 2 + .001, -1.61);
+    scene.add(cityBase); resources.push(cityBase.geometry);
+    physics.addProp(cityBase, new THREE.Vector3(.73, .035, .82).multiplyScalar(.5), .95);
+    const pistol = tools.find(tool => tool.id === 'pistol');
+    const pistolHalf = physics.props.find(prop => prop.body === pistol.body).half;
+    const pistolHit = new THREE.Mesh(new THREE.BoxGeometry(...pistolHalf.clone().multiplyScalar(2).toArray()), pickupMaterial);
+    pistolHit.userData = { pickupProxy: true, propBody: pistol.body };
+    pistol.group.add(pistolHit); resources.push(pistolHit.geometry);
+    camera.position.set(0, 2.85, compact ? 4 : 2.6);
+    camera.rotation.set(-.2, 0, 0, 'YXZ');
+    for (let repeat = 0; repeat < 2; repeat++) {
+      physics.setPropEnabled(pistol.body, false);
+      const { landing, rotation } = findToolLanding(physics, camera, pistol.body);
+      physics.releaseProp(pistol.body, landing.clone().add(new THREE.Vector3(0, .25, 0)), rotation, 1, new THREE.Vector3(0, -.22, 0));
+      for (let i = 0; i < 90; i++) physics.step(1 / 60);
+      const ndc = pistol.group.position.clone().project(camera);
+      assert(Math.abs(ndc.x) < .95 && Math.abs(ndc.y) < .95 && ndc.z > -1 && ndc.z < 1,
+        'A pistol dropped beside the radio must land in view, even with the copier and chair in front');
+      ray.setFromCamera(ndc, camera);
+      assert.equal(physics.closestHit(ray, 7, true)?.object.userData.propBody, pistol.body,
+        'Clicking the dropped pistol should select it again');
+    }
     physics.dispose(); resources.forEach(resource => resource.dispose());
   }
   assert.equal(failures.length, 0, failures[0]);

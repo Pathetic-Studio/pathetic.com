@@ -3,6 +3,7 @@ import { allPostings, type PostingFilters } from "./noticeboard-postings";
 export type BoardView = "office" | "jobs" | "board";
 export type BoardLocation = { view: BoardView; filters: PostingFilters; slug?: string };
 export const BOARD_PATH = "/jobs-breakout";
+export const STOP_AT_FIELD_BEFORE_BOARD = false;
 
 /** An empty slug identifies the room/board. Other site routes belong to Next. */
 export function boardPathSlug(pathname: string): string | undefined {
@@ -21,7 +22,7 @@ export function readBoardLocation(params: Pick<URLSearchParams, "get">, teams: r
   const query = params.get("q") ?? "";
   const view = params.get("view");
   if (slug) return { view: "board", filters: { source, team, query }, slug };
-  if (view === "jobs") return { view, filters: { source, team, query } };
+  if (view === "jobs") return { view: STOP_AT_FIELD_BEFORE_BOARD ? "jobs" : "board", filters: { source, team, query } };
   if (view === "board" || source || team || query.trim()) return { view: "board", filters: { source, team, query } };
   return { view: "office", filters: allPostings };
 }

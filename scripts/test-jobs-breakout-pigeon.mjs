@@ -335,6 +335,25 @@ try {
   }
   bird.update(time + 122, 1 / 60, camera, false, false);
   assert(!bird.snapshot().visible);
+  for (const [width, height, depth] of [[1260, 780, 3.2], [390, 844, 2.6]]) {
+    bird.reset();
+    canvas.clientWidth = width; canvas.clientHeight = height;
+    camera.aspect = width / height; camera.position.set(0, 3, -20.25 + depth);
+    camera.quaternion.identity(); camera.updateProjectionMatrix(); camera.updateMatrixWorld(true);
+    let now = time + 130;
+    const frame = () => bird.update(now, 1 / 60, camera, true, false, depth);
+    frame(); now = bird.nextPass; frame();
+    now += bird.duration * .5; frame();
+    const pose = bird.snapshot(), box = pose.pickScreen;
+    assert(box && bird.crossingBoard && box.right - box.left < width / 2);
+    const ray = screenRay((box.left + box.right) / 2, (box.top + box.bottom) / 2);
+    ray.far = (-20.25 + .22 - camera.position.z) / ray.ray.direction.z;
+    assert(bird.hitTest(ray), 'The visible flyby must be clickable in front of the cork');
+    assert(bird.triggerFall());
+    assert.equal(bird.snapshot().corpses[0].scale, pose.scale, 'The board bird must keep its size on impact');
+    for (let i = 0; i < 120; i++) { now += 1 / 60; frame(); }
+    assert(bird.snapshot().corpses[0].grounded && !bird.crossingBoard);
+  }
   resources[0].dispose(); assert.equal(bird.snapshot().state, 'disposed'); assert.equal(scene.children.length, 0);
   console.log(`Jobs pigeon passed: rendered-pixel live picking, same-scale momentum and contact-driven landing, nine persistent kills, corpse grabbing/throw inertia at 30/60/120Hz, bounded/stale/cancelled release, neighbour collisions, terrain friction/sleep, two shared draws, reset/reduced motion/disposal. Max rendered terrain penetration ${(maximumPenetration * 1000).toFixed(1)}mm; ${Math.round(performance.now() - started)}ms.`);
 } finally {

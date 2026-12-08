@@ -329,7 +329,8 @@ try {
     equipment: { reset() {} }, physics: { reset() {} }, latte: { reset() {} }, latteEffects: { reset() {} }, returningTools: new Map(), finishOfficeGrab() {}, phoneMemes: { clear() {} }, resetToolPositions() {}, syncEffects() {}, effects: [],
     player: new THREE.Vector3(), parallax: new THREE.Vector2(), held: new THREE.Group(), tools: [],
     hammer: { setActive() {}, reset() {} }, keys: new Set(), movement: new THREE.Vector2(),
-    radioSound: { currentTime: 12 }, resumeOfficeMedia() { this.roomAudioEntries = (this.roomAudioEntries || 0) + 1; },
+    radioSound: { currentTime: 12 }, pauseRadio() {}, resumeOfficeMedia() { this.roomAudioEntries = (this.roomAudioEntries || 0) + 1; },
+    impactAudio: { quiet() {} },
     look() {}, emit() {}, beginToolDrop() {},
   });
   instance.setJobFilter('Production'); instance.hoveredStar = instance.stars[1]; advance(instance, 1 / 60);

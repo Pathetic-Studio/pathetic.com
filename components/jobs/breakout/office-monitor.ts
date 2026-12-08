@@ -62,6 +62,7 @@ export class OfficeMonitor {
       child.userData.tabletopMelee = true;
       child.castShadow = child.receiveShadow = child !== pane;
       if (child === pane) {
+        child.userData.impactMaterial = "glass";
         child.material = this.screen;
         const surface = new THREE.Mesh(child.geometry, original);
         surface.matrixAutoUpdate = false;
@@ -72,7 +73,7 @@ export class OfficeMonitor {
           mesh.name = "CRT glass shard"; mesh.castShadow = mesh.receiveShadow = true;
           piece.hull.dispose(); resources.push(piece.geometry);
           const outOfBezel = new THREE.Vector3(piece.center.x * .32, .18, 2.7);
-          splinters.push(physics.preparePropShard(mesh, piece.center, piece.shape, 1.6 / pieces.length, outOfBezel));
+          splinters.push(physics.preparePropShard(mesh, piece.center, piece.shape, 1.6 / pieces.length, outOfBezel, "glass"));
         }
       } else {
         const pieces = cutCrtHousing(child, toBody(child), opening);

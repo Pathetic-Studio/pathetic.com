@@ -5,7 +5,7 @@ import gsap from "gsap";
 import { XButton } from "@/components/ui/close-button";
 import Scrollbar from "@/components/ui/scrollbar";
 import TitleText from "@/components/ui/title-text";
-import { JobApplicationLink, JobDetailContents } from "../job-detail";
+import { JobApplicationAction, JobDetailContents } from "../job-detail";
 import type { JobsSceneJob } from "../jobs-office-scene";
 import type { BreakoutEngine } from "./engine";
 import { postingDesign, postingSource } from "./noticeboard-postings";
@@ -27,7 +27,8 @@ export function PostingDetail({ engine, ready, paper, job, returning, onClose, o
   const firstEntry = useRef(true);
   const design = postingDesign(job);
   const ratio = design.width / design.height;
-  const sourceLabel = postingSource(job) === "pathetic" ? "Pathetic" : "Partner";
+  const internal = postingSource(job) === "pathetic";
+  const sourceLabel = internal ? "Pathetic" : "Partner";
   const titleId = "posting-title-" + job.slug;
   const copyId = "posting-copy-" + job.slug;
 
@@ -128,7 +129,8 @@ export function PostingDetail({ engine, ready, paper, job, returning, onClose, o
           </div>
           <Scrollbar scrollRef={scrollRef} controls={copyId} label="Scroll job description" />
         </div>
-        {job.applyUrl && <div className={styles.postingActions}><JobApplicationLink job={job} /></div>}
+        {(internal || job.applyUrl) &&
+          <div className={styles.postingActions}><JobApplicationAction job={job} /></div>}
       </div>
     </article>
   </dialog>;

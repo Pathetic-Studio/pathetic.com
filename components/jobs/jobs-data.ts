@@ -19,7 +19,5 @@ export const OPEN_JOBS: JobsSceneJob[] = [
       "Bring 5+ years of experience, a sharp creative opinion and your best ‘I am the one who knocks’ energy.",
       "$85k–$105k + new-business commission, medical/dental/vision, PTO, a Williamsburg workspace and free PATHETIC drops. Memes, obviously.",
     ].join("\n\n"),
-    applyUrl: "https://www.linkedin.com/company/pathetic/jobs/",
-    applyLabel: "See the role on LinkedIn",
   },
 ];

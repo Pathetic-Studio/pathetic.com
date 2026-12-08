@@ -427,7 +427,7 @@ export class OfficeEquipment {
     private physics: OfficeDestruction,
     private resources: Resource[],
     tableY: number,
-    private radioOff: () => void,
+    private onRadioBreak: () => void,
   ) {
     resources.push(this.material);
     const plastic = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .48 });
@@ -473,13 +473,14 @@ export class OfficeEquipment {
       // out of the back, even when the stereo is turned or lying on its side.
       const eject = new THREE.Vector3(p.center.x * 3.2, .39, p.center.z * 12);
       if (cassette) eject.set(-.18, .95, 2.05);
-      const shard = physics.preparePropShard(part, p.center.clone().sub(center), collider, p.mass, eject);
+      const metal = p.name === "Radio aerial" || p.name.startsWith("Radio battery ");
+      const shard = physics.preparePropShard(part, p.center.clone().sub(center), collider, p.mass, eject, metal ? "metal" : "plastic");
       p.body = shard.body;
       return shard;
     });
     physics.onPropImpact(body, (point, direction, power) => {
       this.stereo.broken = true; this.waves.visible = false;
-      this.radioOff();
+      this.onRadioBreak();
       physics.shatterProp(body, shards, point, direction, power);
     });
     this.chair = this.install("Office swivel chair", swivelChair(tableY), [-.08, .002, -.99], -2.18, false);
@@ -557,7 +558,8 @@ export class OfficeEquipment {
         this.scene.add(piece);
         const local = p.center.clone().negate();
         const boxes = p.volumes?.map(box => box.clone().translate(local));
-        p.body = this.physics.addProp(piece, p.half, p.mass, boxes);
+        const sound = p.paper ? "paper" : p.name === "Scanner glass" ? "glass" : p.name === "Copier wheelbase" ? "metal" : "plastic";
+        p.body = this.physics.addProp(piece, p.half, p.mass, boxes, sound);
         if (p.paper) {
           // Overlapping sheets flutter out of the tray without kicking one another.
           p.body.collisionFilterGroup = SHEET_GROUP;
@@ -590,7 +592,7 @@ export class OfficeEquipment {
     }
   }
   reset() {
-    this.radioOff(); this.waves.visible = false;
+    this.waves.visible = false;
     for (const machine of [this.printer, this.stereo]) {
       machine.broken = false;
       this.physics.setPropEnabled(machine.body, true);

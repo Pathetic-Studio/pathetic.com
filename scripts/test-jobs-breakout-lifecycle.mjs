@@ -17,6 +17,7 @@ const tick = () => new Promise(resolve => setImmediate(resolve));
 const calls = [], pending = [];
 const shared = { dispose: () => calls.push('material') };
 const state = {
+  impactAudio: { dispose: () => calls.push('effects off') },
   pauseRadio: () => calls.push('radio off'),
   disposed: false, shaderWarmups: new Set(), raf: 1,
   cleanup: [() => calls.push('listeners')], resizeObserver: { disconnect: () => calls.push('resize') },
@@ -31,6 +32,7 @@ const state = {
 const first = compile.call(state, {}, {}), second = compile.call(state, {}, {});
 dispose.call(state, () => calls.push('raf'), { pointerLockElement: null });
 assert(calls.includes('radio off'));
+assert(calls.includes('effects off'), 'The audio graph must stop immediately even while GPU cleanup is deferred');
 assert(calls.includes('canvas') && calls.includes('listeners'), 'Leaving the page must stop drawing/input immediately');
 assert(!('breakoutSnapshot' in state.host));
 assert(!calls.includes('material') && !calls.includes('renderer'), 'Three must retain programs/materials while its async readiness poll is pending');

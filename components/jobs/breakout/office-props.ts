@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { OfficeDestruction } from "./destruction";
+import type { OfficeMaterial } from "./office-impact-audio";
 import { applyOfficeFinish } from "./office-finish";
 import type { Resource } from "./weapons";
 
@@ -173,10 +174,10 @@ export function loadOfficeProps(scene: THREE.Scene, physics: OfficeDestruction, 
     parent.add(mesh); (round ? roundProxies : officeProxies).push({ mesh, size: new THREE.Vector3(1, 1, 1), lastMatrix: new THREE.Matrix4(), slot: -1, color: new THREE.Color(color) });
     return mesh;
   };
-  const officeObject = (name: string, x: number, z: number, half: number[], mass: number, build: (root: THREE.Group) => void) => {
+  const officeObject = (name: string, x: number, z: number, half: number[], mass: number, build: (root: THREE.Group) => void, sound: OfficeMaterial = "paper") => {
     const root = new THREE.Group(); root.name = name; root.position.set(x, layout.tableY + half[1] + .004, z); scene.add(root); build(root);
     root.updateWorldMatrix(true, true);
-    return { root, body: physics.addProp(root, new THREE.Vector3(half[0], half[1], half[2]), mass) };
+    return { root, body: physics.addProp(root, new THREE.Vector3(half[0], half[1], half[2]), mass, undefined, sound) };
   };
   // Thin covers and exposed paper edges give these objects their real layered
   // construction while each complete stack uses a single sleeping body.
@@ -223,7 +224,7 @@ export function loadOfficeProps(scene: THREE.Scene, physics: OfficeDestruction, 
   addCrackedIPhone(phoneArt, resources, images);
   const heldPhone = phoneArt.clone(true);
   heldPhone.rotation.set(1.10, -.13, -.09, "YXZ");
-  const phone = officeObject("Office desk phone", -1.24, compact ? -.89 : .38, [.118, .016, .227], .22, root => root.add(phoneArt));
+  const phone = officeObject("Office desk phone", -1.24, compact ? -.89 : .38, [.118, .016, .227], .22, root => root.add(phoneArt), "metal");
   for (const [i, color] of [0xa99e83, 0xabb8ad, 0xc2a782].entries()) {
     const x = -1.72 + (i - 1) * .02, z = .47 + (i - 1) * .018;
     officeObject(fileTitles[i] + " folder", x, z, [.265, .012, .206], .12, folder => {
@@ -246,7 +247,7 @@ export function loadOfficeProps(scene: THREE.Scene, physics: OfficeDestruction, 
       bit(paper, [.126 - line * .022, .002, .0006], [-line * .008, .036 - line * .022, .001], 0x777b69);
     }
     bit(paper, [.011, .011, .005], [0, height * .43, .004], 0x999e9b, true);
-    physics.hang(paper, new THREE.Vector3(width / 2, height / 2 + .012, .004), .025);
+    physics.hang(paper, new THREE.Vector3(width / 2, height / 2 + .012, .004), .025, "paper");
   };
   const rearLeft = part("Cubicle back 1"), rearRight = part("Cubicle back 2");
   note(rearLeft, -.37, .81, 0xe9cf80, 0);
@@ -261,6 +262,21 @@ export function loadOfficeProps(scene: THREE.Scene, physics: OfficeDestruction, 
     print(picture, tile, width - .092, height - .088, 0, 0, .028);
     physics.hangRearWallPicture(picture, new THREE.Vector3(width / 2, height / 2, .028));
   }
+
+  const notice = new THREE.Group();
+  notice.name = "Break Free notice";
+  notice.position.set(-.38, 3.86, -5.88);
+  scene.add(notice);
+  const noticeWidth = 1.55, noticeHeight = noticeWidth * 456 / 720;
+  bit(notice, [noticeWidth, noticeHeight, .018], [0, 0, 0], 0xb9b8ab);
+  const noticeMap = officeTexture("break-free-notice.svg", images);
+  const noticeInk = new THREE.MeshStandardMaterial({ map: noticeMap, roughness: .71 });
+  const noticeFace = new THREE.Mesh(new THREE.PlaneGeometry(noticeWidth, noticeHeight), noticeInk);
+  noticeFace.position.z = .010;
+  noticeFace.receiveShadow = true;
+  notice.add(noticeFace);
+  resources.push(noticeMap, noticeInk, noticeFace.geometry);
+  physics.hangRearWallPicture(notice, new THREE.Vector3(noticeWidth / 2, noticeHeight / 2, .011));
 
   const batch = (name: string, material: THREE.Material, entries: BatchedDetail[], geometry = unitBox as THREE.BufferGeometry) => {
     const printRects = geometry === printGeometry ? new THREE.InstancedBufferAttribute(new Float32Array(entries.length * 4), 4) : null;

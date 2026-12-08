@@ -3,6 +3,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { createRequire } from "node:module";
 import ts from "typescript";
 import * as THREE from "three";
 
@@ -14,7 +15,7 @@ try {
     const source = await fs.readFile(path.join(root, "components/jobs/breakout/" + file + ".ts"), "utf8");
     await fs.writeFile(path.join(dir, dest), ts.transpileModule(source
       .replace('"./noticeboard-art"', '"./art.mjs"').replace('"./noticeboard-postings"', '"./designs.mjs"')
-      .replace('"./noticeboard-pins"', '"./pins.mjs"')
+      .replace('"./noticeboard-pins"', '"./pins.mjs"').replace('"./sticker-outline"', '"./outline.mjs"')
       .replace('"../jobs-data"', '"./jobs.mjs"'), {
       compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
     }).outputText);
@@ -27,8 +28,8 @@ try {
   const location = (query, slug) => readBoardLocation(new URLSearchParams(query), ["Production", "Creative", "Design"], slug);
   const shared = new URL("https://example.com/jobs-breakout?campaign=site#open");
   for (const [query, view, source, team] of [
-    ["", "office", null, null], ["view=jobs", "jobs", null, null], ["view=board", "board", null, null],
-    ["source=partners", "board", "partner", null], ["view=jobs&source=pathetic", "jobs", "pathetic", null],
+    ["", "office", null, null], ["view=jobs", "board", null, null], ["view=board", "board", null, null],
+    ["source=partners", "board", "partner", null], ["view=jobs&source=pathetic", "board", "pathetic", null],
     ["source=pathetic&type=CREATIVE&q=art+%26+ideas", "board", "pathetic", "Creative"],
     ["view=unknown&source=unknown&type=unknown", "office", null, null],
   ]) {
@@ -114,6 +115,22 @@ try {
   assert(edgeAt(tab, nearestEdge(tab, .23, .04)).peelWidth < .053, "The underside cannot span through a thin die-cut letter");
   assert(edgeAt(tab, nearestEdge(tab, -.26, .5)).peelWidth > .16, "Broad paper still gets a full fold");
   const lengths = new Float32Array(CURL_SLICES);
+  await transpile("sticker-curl-renderer", "renderer.mjs");
+  const { curlPaintBounds } = await import(pathToFileURL(path.join(dir, "renderer.mjs")));
+  const require = createRequire(import.meta.url);
+  const sharp = createRequire(require.resolve("next/package.json"))("sharp");
+  const designer = postingDesign(partner).print, printHeight = designer.height / designer.width;
+  const sampleWidth = 224, sampleHeight = Math.round(sampleWidth * printHeight);
+  const alpha = await sharp(path.join(root, "public", designer.src)).resize(sampleWidth, sampleHeight, { fit: "fill" }).ensureAlpha().raw().toBuffer();
+  const silhouette = printOutline(alpha, sampleWidth, sampleHeight), centre = measureOutline(silhouette);
+  // On a 459px-wide Designer print these grips carry the flap about 54px above
+  // or 41px below the flat sticker, past the old 13px canvas margin.
+  for (const [x, y, edge, overhang] of [[.60, .595, "top", .11], [.38, .429, "bottom", .08]]) {
+    const grip = stickerGrip(silhouette, centre, x - .5, (.5 - y) * printHeight);
+    const pose = curlProfile(silhouette, grip.position, Math.min(1.48, grip.amount * 1.28), lengths, printHeight, centre);
+    const bounds = curlPaintBounds(pose, lengths, printHeight);
+    assert(Math.abs(bounds[edge]) >= printHeight / 2 + overhang, `Designer’s ${edge} flap fits at full pull`);
+  }
   const freeLength = (pose, point) => (point.x - pose.hingeX) * pose.edge.nx + (point.y - pose.hingeY) * pose.edge.ny;
   for (const outline of [rect, cutout, tab]) {
     const corners = outline.filter(point => point.corner > .45), center = measureOutline(outline);

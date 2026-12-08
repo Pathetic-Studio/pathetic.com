@@ -34,6 +34,8 @@ export class PigeonFlyby {
   private nextPass = Infinity;
   private flightStart = -1;
   private duration = 7;
+  private flightArc = .7;
+  private nearBoard = false;
   private flights = 0;
   private error: string | null = null;
   private currentTime = 0;
@@ -276,18 +278,25 @@ export class PigeonFlyby {
     this.shadowBatch.instanceMatrix.needsUpdate = true; opacity.needsUpdate = true; this.batchDirty = false;
   }
 
-  private launch(time: number, camera: THREE.PerspectiveCamera) {
+  private launch(time: number, camera: THREE.PerspectiveCamera, boardDepth?: number) {
     this.pickFrames.length = 0;
-    this.flightStart = time; this.duration = 6.8 + Math.random() * 1.8; this.flights++;
-    const distance = 17 + Math.random() * 6, side = this.flights % 2 ? 1 : -1;
+    this.flightStart = time; this.flights++;
+    const close = boardDepth !== undefined;
+    this.duration = close ? 4.8 : 6.8 + Math.random() * 1.8;
+    const distance = close ? boardDepth * .74 : 17 + Math.random() * 6;
+    const side = this.flights % 2 ? 1 : -1;
     const halfHeight = Math.tan(THREE.MathUtils.degToRad(camera.fov * .5)) * distance;
-    const extent = halfHeight * camera.aspect + 3;
+    const halfWidth = halfHeight * camera.aspect;
+    const scale = close ? Math.min(.45, Math.min(halfHeight, halfWidth) * .28) : 1;
+    this.root.scale.setScalar(scale);
+    const extent = halfWidth + (close ? scale * 1.1 : 3);
+    this.flightArc = close ? halfHeight * .065 : .7;
     this.forward.set(0, 0, -1).applyQuaternion(camera.quaternion);
     this.right.set(1, 0, 0).applyQuaternion(camera.quaternion);
     this.up.set(0, 1, 0).applyQuaternion(camera.quaternion);
-    this.target.copy(camera.position).addScaledVector(this.forward, distance).addScaledVector(this.up, halfHeight * (.4 + Math.random() * .2));
+    this.target.copy(camera.position).addScaledVector(this.forward, distance).addScaledVector(this.up, halfHeight * (close ? .55 : .4 + Math.random() * .2));
     this.from.copy(this.target).addScaledVector(this.right, extent * side);
-    this.to.copy(this.target).addScaledVector(this.right, -extent * side).addScaledVector(this.up, .6);
+    this.to.copy(this.target).addScaledVector(this.right, -extent * side).addScaledVector(this.up, close ? halfHeight * .1 : .6);
     this.mixer?.setTime(Math.random() * .3); this.root.visible = true;
   }
 
@@ -423,7 +432,7 @@ export class PigeonFlyby {
     const pose = new THREE.Object3D();
     pose.position.copy(this.root.position); pose.quaternion.copy(this.root.quaternion); pose.scale.copy(this.root.scale);
     const phase = (this.currentTime - this.flightStart) / this.duration;
-    const motion = this.to.clone().sub(this.from).addScaledVector(this.up, Math.cos(phase * Math.PI) * Math.PI * .7).divideScalar(this.duration);
+    const motion = this.to.clone().sub(this.from).addScaledVector(this.up, Math.cos(phase * Math.PI) * Math.PI * this.flightArc).divideScalar(this.duration);
     const angular = new THREE.Vector3(.65, .16, this.flights % 2 ? 1.7 : -1.7).applyQuaternion(pose.quaternion);
     const body: DeadPigeon = { pose, shadow: new THREE.Object3D(), normal: new THREE.Vector3(0, 1, 0),
       velocity: motion.y, impacts: 0, impactStart: -1, impactSpeed: 0, groundedAt: -1, settled: false,
@@ -492,7 +501,7 @@ export class PigeonFlyby {
     body.pose.updateMatrix();
     let correction = -Infinity;
     const origin = body.pose.position;
-    const height = this.groundHeight(origin.x, origin.z), reach = this.deadGeometry!.boundingSphere!.radius + this.massCenter.length();
+    const height = this.groundHeight(origin.x, origin.z), reach = (this.deadGeometry!.boundingSphere!.radius + this.massCenter.length()) * body.pose.scale.x;
     if (origin.y - height > reach * 1.7 + .12) {
       body.contactBottom = origin.y - reach; body.contactHeight = height; return height - body.contactBottom;
     }
@@ -606,7 +615,11 @@ export class PigeonFlyby {
     this.updateShadow(body, time);
   }
 
-  update(time: number, dt: number, camera: THREE.PerspectiveCamera, outside: boolean, reducedMotion: boolean) {
+  get crossingBoard() {
+    return this.nearBoard && (this.root.visible || this.corpses.some(body => body.groundedAt < 0));
+  }
+
+  update(time: number, dt: number, camera: THREE.PerspectiveCamera, outside: boolean, reducedMotion: boolean, boardDepth?: number) {
     this.currentTime = time;
     if (!outside) { if (this.active || this.corpses.length) this.reset(); return; }
     if (reducedMotion) {
@@ -624,7 +637,11 @@ export class PigeonFlyby {
       }
       this.syncCorpses(); return;
     }
-    if (!this.active) { this.active = true; this.nextPass = time + 3.5; }
+    if (!this.active || this.nearBoard !== (boardDepth !== undefined)) {
+      this.active = true; this.nearBoard = boardDepth !== undefined;
+      this.root.visible = false; this.flightStart = -1; this.pickFrames.length = 0;
+      this.nextPass = time + (this.nearBoard ? 1.8 : 3.5);
+    }
     if (!this.loaded || this.disposed) return;
     if (!this.prepared) {
       if (!this.warming) {
@@ -641,12 +658,12 @@ export class PigeonFlyby {
     }
     for (const body of this.corpses) if (!body.settled) { this.updatePhysicalCorpse(body, time, dt); this.batchDirty = true; }
     this.syncCorpses();
-    if (this.flightStart < 0 && time >= this.nextPass) this.launch(time, camera);
+    if (this.flightStart < 0 && time >= this.nextPass) this.launch(time, camera, boardDepth);
     if (this.flightStart < 0) return;
     const progress = (time - this.flightStart) / this.duration;
     if (progress >= 1) { this.root.visible = false; this.flightStart = -1; this.pickFrames.length = 0; this.nextPass = time + 18 + Math.random() * 12; return; }
-    this.root.position.lerpVectors(this.from, this.to, progress).addScaledVector(this.up, Math.sin(progress * Math.PI) * .7);
-    this.direction.copy(this.to).sub(this.from).addScaledVector(this.up, Math.cos(progress * Math.PI) * Math.PI * .7);
+    this.root.position.lerpVectors(this.from, this.to, progress).addScaledVector(this.up, Math.sin(progress * Math.PI) * this.flightArc);
+    this.direction.copy(this.to).sub(this.from).addScaledVector(this.up, Math.cos(progress * Math.PI) * Math.PI * this.flightArc);
     this.root.lookAt(this.target.copy(this.root.position).add(this.direction));
     this.root.rotateZ(Math.sin(progress * Math.PI * 2) * .09);
     const glide = THREE.MathUtils.smoothstep(progress, .23, .36) * (1 - THREE.MathUtils.smoothstep(progress, .62, .77));
@@ -668,7 +685,7 @@ export class PigeonFlyby {
     const last = corpses[corpses.length - 1];
     const state = this.disposed ? "disposed" : !this.loaded ? "loading" : !this.prepared ? "warming" : this.root.visible ? "flying" : last?.state ?? "waiting";
     return { loaded: this.loaded, prepared: this.prepared, visible: this.root.visible || corpses.length > 0, liveVisible: this.root.visible, state, flights: this.flights,
-      position: this.root.visible || !last ? this.root.position.toArray() : last.position, livePosition: this.root.position.toArray(), scale: this.root.visible ? 1 : last?.scale ?? 1,
+      position: this.root.visible || !last ? this.root.position.toArray() : last.position, livePosition: this.root.position.toArray(), scale: this.root.visible ? this.root.scale.x : last?.scale ?? 1,
       animationTime: this.mixer?.time ?? 0, deadPose: !!this.deadGeometry, corpseCount: corpses.length, corpses,
       grounded: last?.grounded ?? false, impacts: last?.impacts ?? 0, contactHeight: last?.contactHeight ?? 0, contactBottom: last?.contactBottom ?? 0,
       pickScreen: this.root.visible ? this.pickFrames[this.pickFrames.length - 1] ?? null : null,

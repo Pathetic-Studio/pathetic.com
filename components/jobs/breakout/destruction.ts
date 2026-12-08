@@ -3,6 +3,7 @@ import * as THREE from "three";
 import { fractureGeometry, type FracturePiece } from "./fracture-geometry";
 import { createWallCells, createWallChipGeometry, type WallPiece } from "./wall-fracture";
 import { applyOfficeFinish } from "./office-finish";
+import type { OfficeImpactAudio, OfficeMaterial } from "./office-impact-audio";
 
 export const ROOM = { half: 6, height: 4.8, thickness: 0.2 };
 export const BREAKOUT_TARGET = 16;
@@ -14,7 +15,7 @@ type WallCrumb = { position: THREE.Vector3; velocity: THREE.Vector3; rotation: T
 type FractureKind = "wood" | "plaster" | "metal";
 type Chunk = { mesh: THREE.Mesh; body: CANNON.Body; piece: FracturePiece; dynamic: boolean; removed: boolean; surface: Destructible };
 type Attachment = { object: THREE.Object3D; position: THREE.Vector3; rotation: THREE.Quaternion; scale: THREE.Vector3 };
-type Hanging = Attachment & { support: THREE.Object3D; half: THREE.Vector3; mass: number; body?: CANNON.Body };
+type Hanging = Attachment & { support: THREE.Object3D; half: THREE.Vector3; mass: number; sound: OfficeMaterial; body?: CANNON.Body };
 type PropPart = { shape: CANNON.Box; half: THREE.Vector3; center: THREE.Vector3 };
 type RoundCollider = { topRadius: number; bottomRadius: number };
 type Prop = { parts: PropPart[]; round?: RoundCollider; object: THREE.Object3D; body: CANNON.Body; shape: CANNON.Box; half: THREE.Vector3; scale: THREE.Vector3; home: THREE.Vector3; rotation: THREE.Quaternion; enabled: boolean; probes: THREE.Vector3[]; previousPosition: THREE.Vector3; previousRotation: THREE.Quaternion };
@@ -94,8 +95,17 @@ export class OfficeDestruction {
   private crumbRotation = new THREE.Quaternion();
   private crumbEuler = new THREE.Euler();
   private crumbCorner = new THREE.Vector3();
+  private carpet: CANNON.Body;
+  private bodySounds = new WeakMap<CANNON.Body, OfficeMaterial>();
+  private lastLanding = new WeakMap<CANNON.Body, number>();
+  private soundPoint = new CANNON.Vec3();
+  private sweepContact = new THREE.Vector3();
+  private rubbleEnergy = 0;
+  private rubblePoint = new THREE.Vector3();
+  private rubbleDelay = .055;
+  private fallingSupport?: { chunk: Chunk; mass: number; age: number };
 
-  constructor(private scene: THREE.Scene, private limit: number) {
+  constructor(private scene: THREE.Scene, private limit: number, private audio?: Pick<OfficeImpactAudio, "listening" | "land" | "strike" | "rubble">) {
     applyOfficeFinish(this.wallMaterial, "plaster"); applyOfficeFinish(this.fragmentMaterial, "plaster");
     this.world.broadphase = new CANNON.SAPBroadphase(this.world);
     (this.world.solver as CANNON.GSSolver).iterations = 6;
@@ -118,7 +128,7 @@ export class OfficeDestruction {
       position: new THREE.Vector3(), velocity: new THREE.Vector3(), rotation: new THREE.Quaternion(), restRotation: new THREE.Quaternion(),
       size: new THREE.Vector3(), spin: new THREE.Vector3(), age: Infinity, grounded: false, settled: false,
     }));
-    const floor = new CANNON.Body({ mass: 0, shape: new CANNON.Plane() });
+    const floor = this.carpet = new CANNON.Body({ mass: 0, shape: new CANNON.Plane() });
     floor.quaternion.setFromEuler(-Math.PI / 2, 0, 0);
     this.world.addBody(floor);
     const positions: number[] = [], normals: number[] = [], colors: number[] = [];
@@ -176,6 +186,59 @@ export class OfficeDestruction {
   }
 
   get pickRevision() { return this.collisionDirty ? -1 : this.collisionFrame; }
+
+  private listenToBody(body: CANNON.Body, material: OfficeMaterial) {
+    if (!this.audio || this.bodySounds.has(body)) return;
+    this.bodySounds.set(body, material);
+    body.addEventListener("collide", this.collide);
+  }
+
+  private collide = ({ target, body: other, contact }: { target: CANNON.Body; body: CANNON.Body; contact: CANNON.ContactEquation }) => {
+    if (!this.audio?.listening || target.mass <= 0) return;
+    // Cannon notifies both bodies for every point in a new contact manifold.
+    // Let the smaller moving part voice the pair, once, at its contact point.
+    if (other.mass > 0 && (target.mass > other.mass || (target.mass === other.mass && target.id > other.id))) return;
+    if (this.world.time - (this.lastLanding.get(target) ?? -1) < .065) return;
+    const speed = contact.getImpactVelocityAlongNormal();
+    if (speed <= 1) return;
+    contact.bi.position.vadd(contact.ri, this.soundPoint);
+    this.landing(target, this.soundPoint, speed, other === this.carpet);
+    // A fresh wall slab can graze its neighbours as it comes out of the wall.
+    // Reserve the loose grit sound for when it actually drops onto a surface.
+    const supportNormalY = contact.bi === target ? -contact.ni.y : contact.ni.y;
+    if (this.bodySounds.get(target) === "plaster" && target.velocity.y < -1.7 && supportNormalY > .45) {
+      this.collectRubble(this.soundPoint, .13 * Math.sqrt(target.mass) * (speed - 1));
+    }
+  };
+
+  private landing(body: CANNON.Body, point: { x: number; y: number; z: number }, speed: number, carpet: boolean) {
+    const now = this.world.time;
+    if (speed <= 1 || now - (this.lastLanding.get(body) ?? -1) < .065) return;
+    const material = this.bodySounds.get(body);
+    if (!material) return;
+    this.lastLanding.set(body, now);
+    this.audio?.land(material, point, speed, body.mass, carpet);
+  }
+
+  private collectRubble(point: { x: number; y: number; z: number }, energy: number) {
+    this.rubbleEnergy += energy;
+    this.rubblePoint.x += point.x * energy;
+    this.rubblePoint.y += point.y * energy;
+    this.rubblePoint.z += point.z * energy;
+  }
+
+  private flushRubble(delta: number) {
+    // Bin simultaneous chip contacts into a small handful of pours. This
+    // clock also runs when only visual chips are falling and Cannon is asleep.
+    this.rubbleDelay = Math.max(this.rubbleEnergy ? 0 : .055, this.rubbleDelay - delta);
+    if (!this.rubbleEnergy || this.rubbleDelay > 0) return;
+    if (this.audio?.listening && this.rubbleEnergy >= .07) {
+      const strength = -Math.expm1(-this.rubbleEnergy);
+      this.audio.rubble(this.rubblePoint.divideScalar(this.rubbleEnergy), strength);
+      this.rubbleDelay = .15 + .10 * strength;
+    }
+    this.rubblePoint.set(0, 0, 0); this.rubbleEnergy = 0;
+  }
 
   /** Reused by all of a tool's collision probes within the frame. */
   get collisionTargets() {
@@ -299,8 +362,8 @@ export class OfficeDestruction {
     this.hang(picture, half, .48);
   }
 
-  hang(object: THREE.Object3D, half: THREE.Vector3, mass: number) {
-    const hanging: Hanging = { object, support: object.parent!, half, mass,
+  hang(object: THREE.Object3D, half: THREE.Vector3, mass: number, sound: OfficeMaterial = "plastic") {
+    const hanging: Hanging = { object, support: object.parent!, half, mass, sound,
       position: object.position.clone(), rotation: object.quaternion.clone(), scale: object.scale.clone() };
     this.hangings.push(hanging);
     object.traverse(child => this.hangingPart.set(child, hanging));
@@ -312,7 +375,7 @@ export class OfficeDestruction {
     this.scene.attach(object);
     const outward = new THREE.Vector3(0, 0, 1).applyQuaternion(object.quaternion);
     object.position.addScaledVector(outward, half.z + .012);
-    const body = hanging.body ??= this.addProp(object, half, mass);
+    const body = hanging.body ??= this.addProp(object, half, mass, undefined, hanging.sound);
     this.releaseProp(body, object.position, object.quaternion, 1, outward.multiplyScalar(.42));
     body.angularVelocity.set(.8, .2, -.32);
     return body;
@@ -350,6 +413,15 @@ export class OfficeDestruction {
   }
 
   moveGrab(target: THREE.Vector3) { this.grip?.target.copy(target); }
+
+  get grabbedOnSupport() {
+    const body = this.grip?.joint.bodyA;
+    if (!body || body.velocity.lengthSquared() > .36 || body.angularVelocity.lengthSquared() > 1.5) return false;
+    if (this.world.time - (this.lastLanding.get(body) ?? -1) < .18) return false;
+    return this.world.contacts.some(contact => contact.enabled && (
+      (contact.bi === body && contact.ni.y < -.55) || (contact.bj === body && contact.ni.y > .55)
+    ));
+  }
 
   endGrab() {
     if (!this.grip) return;
@@ -431,6 +503,9 @@ export class OfficeDestruction {
       if (crumb.position.y + bottom < .004 || crumb.grounded) {
         crumb.position.y = .004 - bottom;
         if (!crumb.grounded) {
+          if (this.audio?.listening && crumb.velocity.y < -1) {
+            this.collectRubble(crumb.position, -crumb.velocity.y * crumb.size.x * .36);
+          }
           const bounce = Math.max(0, -crumb.velocity.y * .17);
           crumb.velocity.y = bounce; crumb.velocity.x *= .45; crumb.velocity.z *= .45; crumb.spin.multiplyScalar(.35);
           if (bounce < .55) { crumb.grounded = true; crumb.velocity.set(0, 0, 0); }
@@ -441,6 +516,7 @@ export class OfficeDestruction {
   }
 
   private clearWallCrumbs() {
+    this.rubblePoint.set(0, 0, 0); this.rubbleEnergy = 0; this.rubbleDelay = .055;
     for (const crumb of this.wallCrumbs) crumb.age = Infinity;
     this.crumbCursor = 0; this.crumbMesh.count = 0; this.crumbMesh.visible = false;
   }
@@ -450,7 +526,7 @@ export class OfficeDestruction {
       drawCalls: Number(this.crumbMesh.visible) };
   }
 
-  addProp(object: THREE.Object3D, half: THREE.Vector3, mass = 8, collider?: THREE.Box3[] | RoundCollider) {
+  addProp(object: THREE.Object3D, half: THREE.Vector3, mass = 8, collider?: THREE.Box3[] | RoundCollider, sound: OfficeMaterial = "plastic") {
     const shape = new CANNON.Box(new CANNON.Vec3(half.x, half.y, half.z));
     const body = new CANNON.Body({ mass, material: this.physicsMaterial, linearDamping: 0.16, angularDamping: 0.3, sleepSpeedLimit: 0.25, sleepTimeLimit: 0.6 });
     const round = collider && !Array.isArray(collider) ? collider : undefined;
@@ -472,6 +548,7 @@ export class OfficeDestruction {
     this.props.push({ parts, round, object, body, shape, half: half.clone(), scale: object.scale.clone(), home: object.position.clone(), rotation: object.quaternion.clone(), enabled: true, probes, previousPosition: object.position.clone(), previousRotation: object.quaternion.clone() });
     object.traverse(child => { child.userData.propBody = body; });
     this.targets.push(object); this.collisionDirty = true; this.solidDirty = true;
+    this.listenToBody(body, sound);
     this.world.addBody(body);
     return body;
   }
@@ -607,7 +684,7 @@ export class OfficeDestruction {
       body.addShape(new CANNON.Box(new CANNON.Vec3(width * Math.abs(scale.x) / 2, height * Math.abs(scale.y) / 2, depth * Math.abs(scale.z) / 2)),
         new CANNON.Vec3(position.x, position.y, position.z), new CANNON.Quaternion(rotation.x, rotation.y, rotation.z, rotation.w));
     });
-    if (body.shapes.length) { body.sleep(); this.rigidAttachments.set(mesh, body); }
+    if (body.shapes.length) { body.sleep(); this.rigidAttachments.set(mesh, body); this.listenToBody(body, "metal"); }
   }
 
   private releaseRigidAttachment(mesh: THREE.Mesh, body: CANNON.Body) {
@@ -728,18 +805,40 @@ export class OfficeDestruction {
     return [...this.supportEdges.keys()].map(chunk => ({ name: chunk.surface.original.name, remaining: !chunk.dynamic && !chunk.removed, supported: supported.has(chunk) }));
   }
 
-  private settleSupports() {
+  private settleSupports(struck?: Destructible) {
     if (!this.supportDirty) return;
     this.supportDirty = false;
     const supported = this.supportedChunks();
+    let collapse: Chunk | undefined, fallingMass = 0;
     for (const chunk of this.supportEdges.keys()) {
       if (chunk.dynamic || chunk.removed || supported.has(chunk)) continue;
       this.activateSurface(chunk.surface);
       this.releaseChunk(chunk, chunk.piece.center, new THREE.Vector3(0, -1, 0), .35);
+      if (chunk.surface !== struck && this.audio?.listening) {
+        fallingMass += chunk.body.mass;
+        if (!collapse || chunk.body.mass > collapse.body.mass) collapse = chunk;
+      }
       chunk.body.velocity.set(0, -.35, 0);
       chunk.body.angularVelocity.scale(.28, chunk.body.angularVelocity);
     }
+    if (collapse && fallingMass >= .45 && fallingMass > (this.fallingSupport?.mass ?? 0)) {
+      this.fallingSupport = { chunk: collapse, mass: fallingMass, age: 0 };
+    }
     this.supportDirty = false;
+  }
+
+  private soundMovingSupport(dt: number) {
+    const pending = this.fallingSupport;
+    if (!pending) return;
+    const { chunk, mass } = pending;
+    pending.age += dt;
+    // Separating shelves should creak as the joint visibly gives way. A piece
+    // resting on another support never gets that second break.
+    if (!this.audio?.listening || !chunk.body.world || pending.age > .45) this.fallingSupport = undefined;
+    else if (pending.age >= .08 && chunk.body.position.y < chunk.piece.center.y - .035) {
+      this.audio.strike(chunk.surface.kind, chunk.body.position, Math.min(3, 1 + mass * .35), true, mass);
+      this.fallingSupport = undefined;
+    }
   }
 
   /** Call only around shader compilation while the loading view is active. */
@@ -820,6 +919,7 @@ export class OfficeDestruction {
     const target = this.targets.indexOf(chunk.mesh); if (target !== -1) this.targets.splice(target, 1);
     chunk.body.type = CANNON.Body.DYNAMIC;
     chunk.body.mass = Math.max(.2, Math.min(2, chunk.piece.size.x * chunk.piece.size.y * chunk.piece.size.z * 4));
+    this.listenToBody(chunk.body, chunk.surface.kind);
     chunk.body.updateMassProperties(); chunk.body.wakeUp();
     chunk.mesh.userData.detachedBody = chunk.body;
     const away = chunk.mesh.position.clone().sub(point).normalize();
@@ -841,7 +941,7 @@ export class OfficeDestruction {
     this.propImpacts.set(body, { fracture, countsTowardsExit });
   }
 
-  preparePropShard(mesh: THREE.Mesh, center: THREE.Vector3, shape: CANNON.Shape | THREE.Box3[], mass: number, eject?: THREE.Vector3): PropShard {
+  preparePropShard(mesh: THREE.Mesh, center: THREE.Vector3, shape: CANNON.Shape | THREE.Box3[], mass: number, eject?: THREE.Vector3, sound: OfficeMaterial = "plastic"): PropShard {
     const body = new CANNON.Body({ mass, material: this.physicsMaterial, linearDamping: .19,
       angularDamping: .34, sleepSpeedLimit: .24, sleepTimeLimit: .55 });
     if (Array.isArray(shape)) {
@@ -851,6 +951,7 @@ export class OfficeDestruction {
         body.addShape(new CANNON.Box(new CANNON.Vec3(half.x, half.y, half.z)), new CANNON.Vec3(offset.x, offset.y, offset.z));
       }
     } else body.addShape(shape);
+    this.listenToBody(body, sound);
     mesh.traverse(child => { child.userData.detachedBody = body; });
     const shard = { mesh, center: new CANNON.Vec3(center.x, center.y, center.z), body,
       eject: eject && new CANNON.Vec3(eject.x, eject.y, eject.z) };
@@ -860,6 +961,10 @@ export class OfficeDestruction {
 
   shatterProp(source: CANNON.Body, shards: PropShard[], hit: THREE.Vector3, direction: THREE.Vector3, power: number, { keepSource = false } = {}) {
     if (!source.world) return;
+    // A blow through the back of an intact CRT also breaks its glass face.
+    if (!keepSource && this.audio?.listening && shards.some(shard => this.bodySounds.get(shard.body) === "glass")) {
+      this.audio.strike("glass", hit, power, true);
+    }
     const velocity = source.velocity.clone(), spin = source.angularVelocity.clone();
     if (!keepSource) {
       if (this.grip?.joint.bodyA === source) this.endGrab();
@@ -906,6 +1011,7 @@ export class OfficeDestruction {
     if (impact) {
       if (body?.world && power > 0) {
         const firstBreak = impact.fracture(point, direction, power, object);
+        if (firstBreak !== false || !body.world) this.audio?.strike(object.userData.impactMaterial ?? this.bodySounds.get(body) ?? "plastic", point, power, true, body.mass);
         if (impact.countsTowardsExit && firstBreak !== false) this.broken++;
       }
       return;
@@ -914,6 +1020,7 @@ export class OfficeDestruction {
     if (looseRear) {
       const index = this.debris.findIndex(d => d.mesh === object);
       if (index >= 0) {
+        this.audio?.strike("plaster", point, power, true);
         this.shedWallCrumbs(looseRear, point, power, 12);
         this.removeDebris(index);
       }
@@ -921,6 +1028,7 @@ export class OfficeDestruction {
     }
     const hanging = this.hangingPart.get(object);
     if (hanging && hanging.object.parent === hanging.support) {
+      this.audio?.strike(hanging.sound, point, power, false, hanging.mass);
       const body = this.unpin(hanging);
       // Tip the print off its pin without driving it back through its own wall.
       const across = direction.clone().projectOnPlane(new THREE.Vector3(0, 0, 1).applyQuaternion(hanging.object.quaternion));
@@ -935,6 +1043,7 @@ export class OfficeDestruction {
     const surface = source ?? struckChunk?.surface;
     if (surface) {
       surface.hp -= power;
+      let releasedMass = 0;
       if (surface.activated || surface.hp <= 0) {
         this.activateSurface(surface);
         let hitChunk = struckChunk;
@@ -954,29 +1063,47 @@ export class OfficeDestruction {
           if (chunk.dynamic || chunk.removed) continue;
           const distance = chunk.mesh.position.distanceTo(point);
           if (distance < nearestDistance) { nearest = chunk; nearestDistance = distance; }
-          if (distance < hitRadius || chunk === hitChunk) this.releaseChunk(chunk, point, direction, power);
+          if (distance < hitRadius || chunk === hitChunk) {
+            this.releaseChunk(chunk, point, direction, power);
+            releasedMass += chunk.body.mass;
+          }
         }
-        if (!hitChunk && nearest && !nearest.dynamic) this.releaseChunk(nearest, point, direction, power);
+        if (!hitChunk && nearest && !nearest.dynamic) {
+          this.releaseChunk(nearest, point, direction, power);
+          releasedMass += nearest.body.mass;
+        }
       }
+      this.audio?.strike(surface.kind, point, power, releasedMass > 0, Math.max(1, releasedMass));
     }
-    this.settleSupports();
+    this.settleSupports(surface);
     const panel = object.userData.panel as Panel | undefined;
     const prop = object.userData.propBody as CANNON.Body | undefined;
     const brokenSides = new Set<number>();
-    if (panel && !panel.broken) {
+    const beforeWalls = this.broken;
+    let nearestBroken: Panel | undefined;
+    const struckWall = panel && !panel.broken;
+    if (struckWall) {
       panel.hp -= power;
       if (panel.hp <= 0) { this.fracture(panel, direction, power, panel.fragments, point); brokenSides.add(panel.side); }
       else { this.updateWallCell(panel); this.shedWallCrumbs(panel, point, power, 4); }
+    } else if (this.audio?.listening && !surface) {
+      const loose = prop ?? this.looseBody(object);
+      const material = loose && this.bodySounds.get(loose);
+      if (material && loose?.world) this.audio.strike(material, point, power, false, loose.mass);
     }
     if (radius > 0) {
       for (const p of this.panels) {
         if (!p.broken && p.mesh.position.distanceTo(point) < radius) {
           this.fracture(p, direction, power, p.fragments, point);
           brokenSides.add(p.side);
+          if (!nearestBroken || p.mesh.position.distanceToSquared(point) < nearestBroken.mesh.position.distanceToSquared(point)) nearestBroken = p;
         }
       }
     }
     for (const side of brokenSides) this.releaseUnsupported(this.wallSides[side].panels, direction);
+    const wallCount = this.broken - beforeWalls;
+    const wallPoint = struckWall ? point : nearestBroken?.mesh.position;
+    if (wallPoint) this.audio?.strike("plaster", wallPoint, power, wallCount > 0, Math.max(1, wallCount * 1.5));
     for (const p of this.props) {
       if (!p.enabled) continue;
       if (p.body === prop || (radius > 0 && p.object.position.distanceTo(point) < radius + 1)) {
@@ -1036,6 +1163,7 @@ export class OfficeDestruction {
         mesh.position.z = body.position.z;
       }
       body.angularVelocity.set((Math.random() - .5) * 8, (Math.random() - .5) * 8, (Math.random() - .5) * 8);
+      this.listenToBody(body, "plaster");
       this.world.addBody(body); this.scene.add(mesh); mesh.updateMatrixWorld(true);
       mesh.userData.detachedBody = body;
       this.debris.push({ mesh, body, age: 0, wall: true });
@@ -1064,6 +1192,7 @@ export class OfficeDestruction {
       remaining -= count;
     }
     const direction = new THREE.Vector3(0, .2, -1);
+    if (opening.length && debrisBudget > 0) this.audio?.strike("plaster", { x: 0, y: ROOM.height * .45, z: -ROOM.half }, 5, true);
     for (const panel of opening) {
       const pieces = [...panel.fragments].sort((a, b) => b.size.x * b.size.y - a.size.x * a.size.y).slice(0, allocation.get(panel)!);
       this.fracture(panel, direction, 3, pieces, panel.mesh.position, 2);
@@ -1156,7 +1285,7 @@ export class OfficeDestruction {
         // including a rotation that crosses a thin top between physics steps.
         if (this.sweepNormal.dot(this.sweepDelta) >= -.00001) continue;
         const t = Math.max(0, (hit.distance - .003) / length);
-        if (t < fraction) { fraction = t; this.contactNormal.copy(this.sweepNormal); }
+        if (t < fraction) { fraction = t; this.contactNormal.copy(this.sweepNormal); this.sweepContact.copy(hit.point); }
         break;
       }
     }
@@ -1167,6 +1296,7 @@ export class OfficeDestruction {
     body.quaternion.set(this.nextRotation.x, this.nextRotation.y, this.nextRotation.z, this.nextRotation.w);
     const inward = body.velocity.x * this.contactNormal.x + body.velocity.y * this.contactNormal.y + body.velocity.z * this.contactNormal.z;
     if (inward < 0) {
+      if (inward < -1 && this.audio?.listening) this.landing(body, this.sweepContact, -inward, false);
       // Keep the thin-tabletop sweep, but let a proper landing rebound once.
       // The cap and impact threshold stop tiny resting contacts from jittering
       // or repeatedly waking props. Tumbling corner contacts and walls retain
@@ -1202,7 +1332,7 @@ export class OfficeDestruction {
     const awake = movingProps || this.world.bodies.some(body => body.type === CANNON.Body.DYNAMIC && body.sleepState !== CANNON.Body.SLEEPING);
     // Teleports and resets synchronise their mesh poses directly. A settled
     // room has no transforms to rebuild until a body wakes or debris expires.
-    if (!awake && !this.debris.length) return;
+    if (!awake && !this.debris.length) { this.flushRubble(delta); return; }
     // Extra integration work is only needed while a real desk prop is moving.
     // RAF timestamps commonly round a 60Hz frame to 16.7ms. Allow 2% of one
     // substep for that jitter so it does not schedule an entire extra pass;
@@ -1220,6 +1350,8 @@ export class OfficeDestruction {
       this.world.step(delta / steps);
       for (const prop of this.props) if (prop.enabled) this.sweepProp(prop, solids);
     }
+    this.soundMovingSupport(delta);
+    this.flushRubble(delta);
     for (let i = this.debris.length - 1; i >= 0; i--) {
       const d = this.debris[i];
       if (d.body === this.grip?.joint.bodyA) d.age = Math.min(d.age, 9);
@@ -1240,6 +1372,8 @@ export class OfficeDestruction {
   }
 
   reset() {
+    this.fallingSupport = undefined;
+    this.lastLanding = new WeakMap();
     this.endGrab();
     this.clearWallCrumbs();
     while (this.debris.length) this.removeDebris(0);

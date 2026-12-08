@@ -13,7 +13,7 @@ import { PostingDetail } from "./noticeboard-detail";
 import { NoticeboardBrowser } from "./noticeboard-browser";
 import { NoticeboardFilters } from "./noticeboard-filters";
 import { allPostings, filterPostings, postingType, type PostingFilters } from "./noticeboard-postings";
-import { boardLocationUrl, boardPathSlug, readBoardLocation, type BoardLocation } from "./noticeboard-location";
+import { boardLocationUrl, boardPathSlug, readBoardLocation, STOP_AT_FIELD_BEFORE_BOARD, type BoardLocation } from "./noticeboard-location";
 import type { StickerPaper } from "./sticker-paper";
 import styles from "./jobs-breakout.module.css";
 import { cancelMatrixOffice } from "@/lib/matrix-office-passage";
@@ -119,7 +119,7 @@ export default function JobsBreakout({ jobs, radioSource, presentation, initialL
           update: next => {
             if (cancelled) return;
             setPhase(next.phase); setDestroyed(next.destroyed); setBoardStage(next.boardStage);
-            if (!loaded || !noticeboard || next.phase === "ready") return;
+            if (!loaded || !noticeboard || next.phase === "ready" || next.phase === "escaping") return;
             const reading = next.boardStage === "approaching" || next.boardStage === "reading";
             const view = next.phase === "office" ? "office" : reading ? "board" : "jobs";
             if (view !== location.current.view) saveLocation({ view, filters: view === "office" ? allPostings : location.current.filters });
@@ -158,6 +158,7 @@ export default function JobsBreakout({ jobs, radioSource, presentation, initialL
     const raf = requestAnimationFrame(() => { position(); detail.current?.querySelector<HTMLButtonElement>("button")?.focus({ preventScroll: true }); });
     const escape = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.repeat) return;
+      if (event.target instanceof Element && event.target.closest("[data-job-application]")) return;
       event.preventDefault(); event.stopPropagation(); setJob(null);
     };
     window.addEventListener("resize", position); window.addEventListener("keydown", escape, true);
@@ -230,12 +231,12 @@ export default function JobsBreakout({ jobs, radioSource, presentation, initialL
             {!noticeboard && <BreakoutChoiceMenu name="Filter" options={[{ value: "", label: "All" }, ...teams.map(team => ({ value: team, label: team }))]}
               value={filters.team ?? ""} disabled={controlsDisabled} open={openMenu === "Filter" && !overlayOpen} onOpenChange={changeMenu}
               onSelect={value => changeFilters({ ...allPostings, team: value || null })} />}
-            {noticeboard ? <Button ref={boardButton} type="button" variant="outline" className={`${styles.actionButton} ${styles.boardToggle}`}
+            {noticeboard && STOP_AT_FIELD_BEFORE_BOARD && <Button ref={boardButton} type="button" variant="outline" className={`${styles.actionButton} ${styles.boardToggle}`}
               disabled={controlsDisabled || boardStage === "leaving"} onClick={() => {
                 setOpenMenu(null);
                 engine.current?.setBoardOpen(boardStage === "field");
-              }}>{boardStage === "field" || boardStage === "leaving" ? "View board" : "Back to field"}</Button> :
-              <BreakoutChoiceMenu name="View" options={JOB_LAYOUTS} value={jobLayout} disabled={controlsDisabled}
+              }}>{boardStage === "field" || boardStage === "leaving" ? "View board" : "Back to field"}</Button>}
+            {!noticeboard && <BreakoutChoiceMenu name="View" options={JOB_LAYOUTS} value={jobLayout} disabled={controlsDisabled}
                 open={openMenu === "View" && !overlayOpen} onOpenChange={changeMenu} onSelect={chooseLayout} />}
           </>
         ) : (

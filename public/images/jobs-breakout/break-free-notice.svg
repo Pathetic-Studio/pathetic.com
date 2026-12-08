@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="456" viewBox="0 0 720 456">
+  <rect width="720" height="456" rx="9" fill="#eae9db"/>
+  <rect x="10" y="10" width="700" height="436" rx="5" fill="none" stroke="#25377d" stroke-width="4"/>
+  <rect x="19" y="19" width="682" height="145" fill="#2e409e"/>
+  <text x="350" y="141" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-weight="900" font-style="italic" font-size="144" fill="#faf8e8">NOTICE</text>
+  <g fill="#233580" font-family="Arial, Helvetica, sans-serif" font-weight="bold" text-anchor="middle" font-size="96">
+    <text x="226" y="281">BREAK</text>
+    <text x="226" y="385">FREE</text>
+  </g>
+  <circle cx="549" cy="304" r="106" fill="#2e409e"/>
+  <g fill="none" stroke="#faf8e8" stroke-width="9" stroke-linejoin="round">
+    <path d="M500 363V245h73v38m0 44v36"/>
+    <path d="m500 245 44-15v122l-44 11Z" fill="#faf8e8"/>
+    <path d="M556 305h51m-23-21 23 21-23 21"/>
+  </g>
+  <circle cx="533" cy="298" r="4" fill="#2e409e"/>
+  <g fill="#858782"><circle cx="28" cy="28" r="4"/><circle cx="692" cy="28" r="4"/><circle cx="28" cy="428" r="4"/><circle cx="692" cy="428" r="4"/></g>
+</svg>

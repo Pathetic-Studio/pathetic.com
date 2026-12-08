@@ -9,7 +9,6 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const temporary = await fs.mkdtemp(path.join(os.tmpdir(), 'jobs-hammer-'));
-const start = performance.now();
 let checkedFrames = 0;
 async function loadGeometryModel(relativePath) {
   const input = await fs.readFile(path.join(root, relativePath));
@@ -37,152 +36,136 @@ try {
   }
   const { CursorHammer } = await import(pathToFileURL(path.join(temporary, 'melee.mjs')));
   const asset = await loadGeometryModel('public/models/jobs-breakout/workshop-claw-hammer.glb');
-  for (const variant of ['asset', 'fallback']) for (const [name, width, height, fov, cameraZ] of [
-    ['desktop', 1440, 960, 62, 2.6], ['phone', 390, 844, 78, 4], ['tablet', 820, 1180, 78, 4],
-  ]) {
-    const scene = new THREE.Scene(), resources = [], hits = [];
-    const box = (label, size, position) => {
-      const mesh = new THREE.Mesh(new THREE.BoxGeometry(...size), new THREE.MeshBasicMaterial());
-      mesh.name = label; mesh.position.set(...position); scene.add(mesh);
-      resources.push(mesh.geometry, mesh.material); return mesh;
-    };
-    // Real geometry at the office's wall, 55mm tabletop and monitor positions.
-    // Keep it intact after impacts so every sweep meets the same obstacles.
-    const targets = [
-      box('wall', [12, 4.8, .2], [0, 2.4, -6]),
-      box('desk', [5, .055, 2.4], [0, 1.3965, -1.6]),
-      box('monitor', [1.18, 1.15, .66], [0, 2.01, -2.12]),
-    ];
-    scene.updateMatrixWorld(true);
-    const bounds = targets.map(mesh => ({ mesh, box: new THREE.Box3().setFromObject(mesh) }));
-    const physics = {
-      targets,
-      closestHit(ray, reach) { return ray.intersectObjects(targets, true).find(hit => hit.distance <= reach); },
-      collisionCandidates(swept) { return bounds.filter(item => item.box.intersectsBox(swept)).map(item => item.mesh); },
-      hit(object, point) { hits.push({ name: object.name, point: point.clone() }); },
-    };
-    const hammer = new CursorHammer(scene, physics, resources, () => {});
-    if (variant === 'asset') {
-      hammer.setModel(asset);
-      const bounds = new THREE.Box3().setFromObject(asset);
-      assert(hammer.contactOffsets.every(point => Math.abs(point.x - bounds.min.x) < .003), 'Contact must coincide with the round face of the claw hammer');
-      const handleEnd = bounds.min.y + hammer.root.children[0].position.y;
-      assert(hammer.shape.some(point => point.y <= handleEnd && point.y >= handleEnd - .01), 'Clearance includes the complete handle');
-    }
-    try {
-      // Derive probes from the rendered vertices, independently of collision
-      // samples, including its shaft and metal head caps.
-      hammer.root.updateMatrixWorld(true);
-      const samples = [], seen = new Set();
-      hammer.root.traverse(object => {
-        if (!(object instanceof THREE.Mesh)) return;
-        const vertices = object.geometry.getAttribute('position');
-        for (let i = 0; i < vertices.count; i++) {
-          const point = hammer.root.worldToLocal(object.localToWorld(new THREE.Vector3().fromBufferAttribute(vertices, i)));
-          const key = point.toArray().map(value => value.toFixed(5)).join(',');
-          if (!seen.has(key)) { seen.add(key); samples.push(point); }
-        }
-      });
-      const camera = new THREE.PerspectiveCamera(fov, width / height, .06, 450);
+  for (const [tool, model] of [['hammer', asset], ['hammer', null], ['bat', null]]) {
+    for (const [name, aspect, fov, cameraZ] of [['desktop', 1.5, 62, 2.6], ['phone', 390/844, 78, 4], ['tablet', 820/1180, 78, 4]]) {
+      const scene = new THREE.Scene(), resources = [], targets = [], hits = [];
+      const box = (name, size, position) => {
+        const mesh = new THREE.Mesh(new THREE.BoxGeometry(...size), new THREE.MeshBasicMaterial());
+        mesh.name = name; mesh.position.set(...position); scene.add(mesh); targets.push(mesh);
+        resources.push(mesh.geometry, mesh.material); return mesh;
+      };
+      const wall = box('wall', [12, 4.8, .2], [0, 2.4, -6]);
+      const desk = box('desk', [5, .055, 2.4], [0, 1.3965, -1.6]);
+      const monitor = box('monitor', [1.18, 1.15, .66], [0, 2.01, -2.12]);
+      const radio = box('radio', [.649, .317, .20], [1.71, 1.596, -2.397]);
+      radio.rotation.y = -.23; radio.userData.tabletopMelee = true;
+      scene.updateMatrixWorld(true);
+      const physics = {
+        closestHit(ray, reach) { return ray.intersectObjects(targets, false).find(hit => hit.distance <= reach); },
+        hit(object, point) { hits.push({ object, point: point.clone() }); },
+      };
+      let swishes = 0;
+      const toolView = new CursorHammer(scene, physics, resources, () => {}, () => swishes++);
+      if (model) toolView.setModel(model);
+      toolView.useTool(tool);
+      const camera = new THREE.PerspectiveCamera(fov, aspect, .06, 450);
       camera.position.set(0, 2.85, cameraZ); camera.rotation.x = -.2; camera.updateMatrixWorld(true);
       const ray = new THREE.Raycaster(); let time = 0;
-      const aim = (u, v, dt = 1 / 60) => {
-        time += dt; ray.setFromCamera(new THREE.Vector2(u * 2 - 1, 1 - v * 2), camera);
-        hammer.aim(ray, camera, dt, time); hammer.update(time);
+      const pointAt = p => { const ndc = p.clone().project(camera); ray.setFromCamera(new THREE.Vector2(ndc.x, ndc.y), camera); };
+      const step = (dt, held = false) => {
+        time += dt;
+        toolView.update(ray, camera, dt, time, held);
       };
-      const wallPoint = new THREE.Vector3(0, 3.06, -5.9).project(camera);
-      const wallAim = [(wallPoint.x + 1) / 2, (1 - wallPoint.y) / 2];
-      hammer.setActive(true);
-      for (let frame = 0; frame < 60; frame++) aim(...wallAim);
-      assert(hammer.root.position.z < -4.8, `${variant}/${name}: a monitor merely occluding the handle must not block wall reach`);
-      hammer.swing();
-      for (let frame = 0; frame < 50; frame++) aim(...wallAim);
-      assert(hits.some(hit => hit.name === 'wall' && hit.point.z < -5.85), `${variant}/${name}: swing must contact the back wall`);
-      assert(!hits.some(hit => hit.name === 'monitor'), `${variant}/${name}: occlusion must not cause a false monitor hit`);
-
-      const interiors = bounds.map(item => ({ name: item.mesh.name, box: item.box.clone().expandByScalar(-.006) }));
-      const assertClear = context => {
-        for (const sample of samples) {
-          const point = sample.clone().multiplyScalar(hammer.root.scale.x).applyQuaternion(hammer.root.quaternion).add(hammer.root.position);
-          for (const interior of interiors) assert(!interior.box.containsPoint(point), `${variant}/${name}/${context}: hammer penetrated ${interior.name} at ${point.toArray()} local ${sample.toArray()} root ${hammer.root.position.toArray()}`);
+      const check = `${tool}/${model ? 'textured' : 'procedural'}/${name}`;
+      const samples = [], seen = new Set();
+      toolView.root.updateMatrixWorld(true);
+      toolView.root.traverse(part => {
+        if (!(part instanceof THREE.Mesh)) return;
+        const vertices = part.geometry.getAttribute('position');
+        for (let i = 0; i < vertices.count; i++) {
+          const v = toolView.root.worldToLocal(part.localToWorld(new THREE.Vector3().fromBufferAttribute(vertices, i)));
+          const key = v.toArray().map(x=>x.toFixed(3)).join(',');
+          if (!seen.has(key)) { seen.add(key); samples.push(v); }
+        }
+      });
+      const interiors = targets.map(mesh => {
+        mesh.geometry.computeBoundingBox();
+        return { mesh, inverse: mesh.matrixWorld.clone().invert(), box: mesh.geometry.boundingBox.clone().expandByScalar(-.008) };
+      });
+      const probe = new THREE.Vector3();
+      const checkClear = label => {
+        toolView.root.updateWorldMatrix(true, false);
+        for (const {mesh, inverse, box} of interiors) {
+          for (const vertex of samples) {
+            probe.copy(vertex).applyMatrix4(toolView.root.matrixWorld).applyMatrix4(inverse);
+            assert(!box.containsPoint(probe), `${check}/${label}: tool entered ${mesh.name} at ${probe.toArray()}`);
+          }
         }
         checkedFrames++;
       };
-      const project = point => { point.project(camera); return [(point.x + 1) / 2, (1 - point.y) / 2]; };
-      const pickup = cameraZ === 4 ? new THREE.Vector3(-.86, 1.46, -2.12) : new THREE.Vector3(-1.58, 1.46, -.45);
-      for (const [label, from, duration] of [
-        ['pickup', project(pickup.clone()), 1.2],
-        ['monitor fast', project(new THREE.Vector3(0, 2.05, -1.79)), .25],
-        ['monitor slow', project(new THREE.Vector3(0, 2.05, -1.79)), .6],
-      ]) {
-        hammer.reset(); hammer.setActive(true); hits.length = 0;
-        for (let frame = 0; frame < 60; frame++) { aim(...from); assertClear(label); }
-        const frames = Math.round(duration * 60);
-        for (let frame = 0; frame <= frames; frame++) {
-          const t = frame / frames;
-          aim(from[0] + (wallAim[0] - from[0]) * t, from[1] + (wallAim[1] - from[1]) * t); assertClear(`${label} ${frame}/${frames}`);
+      const probes = [[wall, new THREE.Vector3(0, 3.16, -5.9)], [wall, new THREE.Vector3(-1.7, 3.07, -5.9)],
+        [monitor, new THREE.Vector3(.12, 2.11, -1.79)], [desk, new THREE.Vector3(-.82, 1.424, -.8)],
+        [radio, radio.localToWorld(new THREE.Vector3(.18,-.019,.1))]];
+      try {
+        for (const fps of [30, 60, 120]) for (const [target, point] of probes) {
+          const dt = 1/fps;
+          hits.length = 0; toolView.reset(); toolView.setActive(true);
+          pointAt(point); for (let i=0; i<12; i++) step(dt);
+          assert(toolView.root.position.distanceTo(camera.position) < 1.9, `${check}: pickup should arrive in the foreground`);
+          assert.equal(hits.length, 0, 'Hover alone cannot damage anything');
+          toolView.swing(ray); assert.equal(hits.length, 0, 'Damage waits for the visible impact');
+          const start = time;
+          pointAt(new THREE.Vector3(1.3, 2.6, -3)); // move away immediately after the click
+          for (let i=0; i<fps; i++) { step(dt); checkClear(`${fps} Hz strike on ${target.name}, frame ${i}`); }
+          assert.equal(hits.length, 1, `${check}: one click = one contact`);
+          assert.equal(hits[0].object, target, `${check}: hit the originally picked surface`);
+          assert(hits[0].point.distanceTo(point) < .008);
+          assert(new THREE.Vector3().fromArray(toolView.lastImpact.head).distanceTo(hits[0].point)<.008, 'The visible tool face must reach the selected point');
+          const delay = toolView.lastImpact.time - start;
+          assert(delay > .15 && delay < .28, 'A wall and a desk share a short, perceptible approach');
+          assert(toolView.root.position.distanceTo(camera.position)<1.9, 'Each strike must return to its near-camera pose');
         }
-        for (let frame = 0; frame < 180; frame++) { aim(...wallAim); assertClear(label); }
-        assert(hammer.root.position.z < -4.8, `${variant}/${name}/${label}: wall travel must not stick on a nearer contact`);
-        hits.length = 0; hammer.swing();
-        for (let frame = 0; frame < 50; frame++) { aim(...wallAim); assertClear(label); }
-        assert(hits.some(hit => hit.name === 'wall'), `${variant}/${name}/${label}: wall must remain reachable after sliding clear`);
-      }
-
-      for (const fps of [30, 60, 120]) {
-        hammer.reset(); hammer.setActive(true);
-        const cursorPath = [wallAim, [.5, .48], [.382, .656], [.764, .3125], [.243, .333], [.528, .729], [.722, .469], wallAim];
-        let previous = cursorPath[0];
-        for (const next of cursorPath) {
-          const count = Math.round(fps * .35);
-          for (let frame = 0; frame <= count; frame++) {
-            const t = frame / count;
-            aim(previous[0] + (next[0] - previous[0]) * t, previous[1] + (next[1] - previous[1]) * t, 1 / fps);
-            assertClear(`${fps}fps sweep`);
+        const [first, second] = probes;
+        const previousSwishes = swishes;
+        hits.length = 0; pointAt(first[1]); toolView.swing(ray); step(.05);
+        pointAt(second[1]); toolView.swing(ray);
+        assert.equal(swishes, previousSwishes + 1, 'A buffered click waits for the next visible swing before playing its whoosh');
+        for (let i=0; i<100; i++) step(1/60);
+        assert.equal(hits.length, 2, 'Two deliberate clicks should produce two swings');
+        assert.equal(swishes, previousSwishes + 2);
+        assert(hits[1].point.distanceTo(second[1]) < .008);
+        // Repeated hits at the same point should have visibly different arcs,
+        // for the same distance travelled (independent of random timing).
+        const halfway = [];
+        pointAt(first[1]); hits.length = 0;
+        for (let i = 0; i < 8; i++) {
+          const near = toolView.facePosition(new THREE.Vector3());
+          toolView.swing(ray);
+          let crossed = false;
+          for (let frame = 0; frame < 96; frame++) {
+            step(1/120);
+            const head = toolView.facePosition(probe);
+            if (!crossed && head.z < (near.z + first[1].z) / 2) {
+              halfway.push(head.clone());
+              crossed = true;
+            }
           }
-          previous = next;
         }
-      }
-      const stereo = box('Desk radio', [.649,.317,.20], [1.71, 1.596, -2.397]);
-      stereo.rotation.y = -.23; stereo.userData.tabletopMelee = true;
-      scene.updateMatrixWorld(true); targets.push(stereo);
-      bounds.push({ mesh: stereo, box: new THREE.Box3().setFromObject(stereo) });
-      for (const x of [-.222, 0, .222]) {
-        const onSpeaker = project(stereo.localToWorld(new THREE.Vector3(x, -.019, .101)));
-        hammer.reset(); hammer.setActive(true);
-        for (let frame = 0; frame < 60; frame++) aim(...onSpeaker);
-        hits.length = 0; hammer.swing(ray);
-        for (let frame = 0; frame < 45; frame++) aim(...onSpeaker);
-        assert(hits.some(h => h.name === 'Desk radio'), variant + '/' + name + ': strike the tabletop stereo at ' + x);
-        assert(!hits.some(h => h.name === 'desk'), 'Resting the handle on the desk must not count as a blow');
-      }
-      // Touch jumps from the pickup on one side of the desk to the stereo
-      // on the other. The rendered face travels first, then deals the hit.
-      for (const fps of [30, 60, 120]) {
-        const from = project(pickup.clone()), speaker = project(stereo.localToWorld(new THREE.Vector3(.22,-.019,.11)));
-        hammer.reset(); hammer.setActive(true);
-        for (let i = 0; i < 12; i++) aim(...from, 1 / fps);
-        ray.setFromCamera(new THREE.Vector2(speaker[0] * 2 - 1, 1 - speaker[1] * 2), camera);
-        hits.length = 0; hammer.swing(ray);
-        assert.equal(hits.length, 0, 'Selecting a distant radio must not produce an instant hit');
-        for (let i = 0; i < fps && !hits.some(hit => hit.name === 'Desk radio'); i++) {
-          aim(...speaker, 1 / fps);
-          assertClear('cross-desk stroke');
-        }
-        assert(hits.some(hit => hit.name === 'Desk radio'), variant + '/' + name + ': cross-desk tap at ' + fps + 'fps');
-        const start = project(stereo.localToWorld(new THREE.Vector3(-.07, -.019, .11)));
-        const end = project(stereo.localToWorld(new THREE.Vector3(.35, -.019, .11)));
-        hammer.reset(); hammer.setActive(true); hits.length = 0;
-        for (let i = 0; i < fps; i++) aim(...start, 1 / fps);
-        assert(!hits.some(hit => hit.name === 'Desk radio'), 'Pointing a motionless hammer should leave the stereo intact');
-        const steps = Math.ceil(fps * .12);
-        for (let i = 1; i <= steps; i++) {
-          aim(start[0] + (end[0] - start[0]) * i / steps, start[1] + (end[1] - start[1]) * i / steps, 1 / fps);
-        }
-        for (let i = 0; i < fps / 2; i++) aim(...end, 1 / fps);
-        assert(hits.some(hit => hit.name === 'Desk radio'), variant + '/' + name + ': the hammer should follow through when swept past the speaker at ' + fps + 'fps');
-      }
-    } finally { new Set(resources).forEach(resource => resource.dispose()); scene.clear(); }
+        assert.equal(hits.length, 8);
+        assert.equal(halfway.length, 8);
+        assert(hits.every(hit => hit.point.distanceTo(first[1]) < .008));
+        assert(Math.max(...halfway.map(p => p.x)) - Math.min(...halfway.map(p => p.x)) > .40,
+          'Vary the side-to-side arc on repeated clicks');
+        assert(Math.max(...halfway.map(p => p.y)) - Math.min(...halfway.map(p => p.y)) > .13,
+          'Vary the height of the swing on repeated clicks');
+        hits.length = 0; toolView.swing(ray); step(.05); toolView.setActive(false); toolView.setActive(true);
+        for (let i=0; i<60; i++) step(1/60);
+        assert.equal(hits.length, 0, 'Dropping or changing tools cancels a pending hit');
+
+        const movingTarget = probes.at(-1)[1];
+        pointAt(movingTarget); toolView.swing(ray); step(.05);
+        radio.position.x -= .12; radio.updateMatrixWorld(true);
+        for (let i = 0; i < 60; i++) step(1 / 60);
+        assert.equal(hits.length, 1);
+        assert(hits[0].point.distanceTo(movingTarget.clone().add(new THREE.Vector3(-.12, 0, 0))) < .008,
+          'A moving prop keeps the point picked on its surface');
+        hits.length = 0;
+        pointAt(first[1]); toolView.swing(ray); step(.05);
+        targets.splice(targets.indexOf(wall), 1);
+        for (let i = 0; i < 60; i++) step(1 / 60);
+        assert.equal(hits.length, 0, 'A target removed during the approach cannot receive a ghost hit');
+      } finally { new Set(resources).forEach(resource => resource.dispose()); }
+    }
   }
-  console.log(`Hammer passed: actual textured-model geometry and procedural fallback, desktop/phone/tablet wall reach, occlusion, and ${checkedFrames} checked poses, including 30/60/120fps sweeps; ${Math.round(performance.now() - start)}ms.`);
+  console.log(`Melee passed on desktop, phone and tablet, including the loaded claw hammer, its fallback and the bat. ${checkedFrames} poses checked for clipping at 30/60/120 Hz.`);
 } finally { await fs.rm(temporary, { recursive: true, force: true }); }

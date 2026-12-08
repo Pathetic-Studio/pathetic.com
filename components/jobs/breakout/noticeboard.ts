@@ -128,6 +128,7 @@ export class FieldNoticeboard {
   private readingY = 0;
   private filtered: JobsSceneJob[] = [];
   private layer: HTMLElement | null = null;
+  private birdInFront = false;
   private point = new THREE.Vector3();
   private height = 1;
   private aspect = 1;
@@ -446,10 +447,16 @@ export class FieldNoticeboard {
     });
     const moving = this.layer?.parentElement?.matches("[data-filtering], [data-pin-held]");
     for (const [job, p] of this.papers) {
-      const link = links.get(job.key), inScene = !link || !!moving || this.pins.covers(p);
+      const link = links.get(job.key), inScene = !link || this.birdInFront || !!moving || this.pins.covers(p);
       link?.toggleAttribute("data-world-print", inScene);
       p.material.visible = inScene && link?.getAttribute("aria-expanded") !== "true" && !link?.querySelector("[data-paper-live]");
     }
+  }
+
+  setBirdInFront(visible: boolean) {
+    if (visible === this.birdInFront) return;
+    this.birdInFront = visible;
+    this.syncInk();
   }
 
   private syncReader(animating = false) {

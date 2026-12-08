@@ -4,7 +4,7 @@ import { useEffect, useLayoutEffect, useRef, type PointerEvent, type RefObject }
 import type { BreakoutEngine } from "./engine";
 import type { JobsSceneJob } from "../jobs-office-scene";
 import { postingDesign, postingSource, postingSources, type PostingFilters } from "./noticeboard-postings";
-import { boardLocationUrl } from "./noticeboard-location";
+import { boardLocationUrl, STOP_AT_FIELD_BEFORE_BOARD } from "./noticeboard-location";
 import { StickerFace } from "./sticker-face";
 import type { StickerPaper } from "./sticker-paper";
 import styles from "./jobs-breakout.module.css";
@@ -68,9 +68,16 @@ export function NoticeboardBrowser({ engine, paper, jobs, filters, activeKey, bl
 
   return <div ref={region} className={styles.boardBrowser} tabIndex={0} inert={blocked} role="region"
     aria-label="Opportunities noticeboard"
+    onPointerDownCapture={event => {
+      if (blocked || !event.isPrimary || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey ||
+          event.currentTarget.hasAttribute("data-pin-held") || (event.target as Element).closest("[data-board-pin]")) return;
+      if (!engine.current?.pickBoardPigeon(event)) return;
+      event.preventDefault();
+      event.stopPropagation();
+    }}
     onKeyDown={event => {
       if (blocked || event.defaultPrevented) return;
-      if (event.key === "Escape") {
+      if (event.key === "Escape" && STOP_AT_FIELD_BEFORE_BOARD) {
         if (!event.repeat) engine.current?.setBoardOpen(false);
         event.preventDefault(); event.stopPropagation(); return;
       }

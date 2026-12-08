@@ -10,7 +10,7 @@ const source = await fs.readFile(path.join(root, 'components/jobs/breakout/engin
 const ast = ts.createSourceFile('engine.ts', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
 const engine = ast.statements.find(node => ts.isClassDeclaration(node) && node.name.text === 'BreakoutEngine');
 const meleePredicate = ast.statements.find(node => ts.isVariableStatement(node) && node.declarationList.declarations.some(d => d.name.getText(ast) === 'isMeleeTool'));
-const names = ['start', 'resumeOfficeMedia', 'pauseOfficeMedia', 'pauseRadio', 'tuneRadio', 'bindEvents', 'endLookDrag', 'setPaused', 'openJob', 'updatePointer', 'updateVegetationPointer', 'look', 'beginCorpseDrag', 'moveCorpseDrag', 'finishCorpseDrag'];
+const names = ['start', 'resumeOfficeMedia', 'pauseOfficeMedia', 'pauseRadio', 'tuneRadio', 'bindEvents', 'endLookDrag', 'setPaused', 'openJob', 'updatePointer', 'updateVegetationPointer', 'look', 'beginCorpseDrag', 'moveCorpseDrag', 'finishCorpseDrag', 'finishOfficeGrab', 'shoot'];
 const members = names.map(name => {
   const member = engine.members.find(node => node.name?.getText(ast) === name);
   assert(member, `Exercise the actual ${name} implementation`);
@@ -35,8 +35,10 @@ function setup() {
       if (captures.delete(id)) dispatch(canvas, 'lostpointercapture', { pointerId: id });
     },
   };
-  const Harness = new Function('THREE', 'window', 'document', 'HTMLElement', 'Element', 'WEAPONS', `${compiled}\nreturn InputHarness;`)(THREE, window, document, HTMLElement, HTMLElement, []);
+  const weapons = ['pistol', 'hammer', 'phone', 'latte', 'bat'].map(id => ({ id, cooldown: .25, reach: 10 }));
+  const Harness = new Function('THREE', 'window', 'document', 'HTMLElement', 'Element', 'WEAPONS', `${compiled}\nreturn InputHarness;`)(THREE, window, document, HTMLElement, HTMLElement, weapons);
   const state = Object.assign(new Harness(), {
+    impactAudio: { enabled: false, gestures: 0, cues: [], action(kind) { this.cues.push(kind); }, prepare(gesture) { this.enabled = true; if (gesture) this.gestures++; }, quiet() { this.enabled = false; } },
     equipment: { radioIntact: true, updateRadioWaves: noop }, radioManuallyPaused: false, radioPlaying: false,
     radioSound: { paused: true, plays: 0, play() { this.plays++; this.paused = false; return Promise.resolve(); }, pause() { this.paused = true; } },
     renderer: { domElement: canvas }, host: { style: { setProperty: noop } },
@@ -50,7 +52,7 @@ function setup() {
     keys: new Set(), movement: new THREE.Vector2(), yaw: 0, pitch: 0,
     environment: { landscape: { resetInfluence: noop } },
     hammer: { setActive: noop, swing: () => swings.push(true) }, callbacks: { error: noop, job: job => jobs.push(job) },
-    beginOfficeGrab: () => false, finishOfficeGrab: noop, updateCursor: noop, beginStarDrag: () => false, moveStarDrag: noop, finishStarDrag: noop,
+    beginOfficeGrab: () => false, grabTarget: new THREE.Vector3(), physics: { endGrab: noop }, updateCursor: noop, beginStarDrag: () => false, moveStarDrag: noop, finishStarDrag: noop,
     emit: noop, dropTool: noop, equip: noop,
     interact(pickupOnly = false) { clicks.push({ pickupOnly, pointer: this.pointer.toArray() }); },
     listen(target, type, callback) {
@@ -200,6 +202,7 @@ console.log('Corpse input passed: mouse/touch grips, move ownership, release, ca
   assert(state.radioSound.paused, 'Clicking the stereo stops it even at playback time zero');
   h.leftClick(); state.setPaused(true); state.setPaused(false);
   assert(state.radioSound.paused, 'Other gestures and closing a modal must respect the power switch');
+  assert(state.impactAudio.enabled && state.impactAudio.gestures > 0, 'Turning off the radio leaves room collisions audible');
   state.tuneRadio();
   assert(!state.radioSound.paused, 'A second tap resumes the recording');
 }
@@ -213,6 +216,11 @@ console.log('Corpse input passed: mouse/touch grips, move ownership, release, ca
   assert(state.radioSound.paused, 'Touch playback must wait for the activating release');
   h.dispatch(h.window, 'pointerup', { pointerType: 'touch', pointerId: 21, buttons: 0 });
   assert(!state.radioSound.paused);
+  assert.equal(state.impactAudio.gestures, 1, 'Touch release unlocks the destruction mix');
+  h.dispatch(h.window, 'blur'); assert(!state.impactAudio.enabled);
+  h.dispatch(h.window, 'focus'); assert(state.impactAudio.enabled);
+  state.pauseOfficeMedia(true); assert(state.impactAudio.enabled, 'The breach keeps playing impacts as room media stops');
+  state.setPaused(true); assert(!state.impactAudio.enabled, 'Page overlays silence impacts');
 }
 {
   const h = setup(), { state } = h;
@@ -221,6 +229,37 @@ console.log('Corpse input passed: mouse/touch grips, move ownership, release, ca
   state.officeGrab = grip;
   h.dispatch(h.window, 'pointermove', { pointerType: 'touch', pointerId: 8, clientX: 502, clientY: 351 });
   assert(!grip.moved, 'Touch jitter must not pull heavy furniture toward the camera');
+  assert.deepEqual(state.impactAudio.cues, []);
   h.dispatch(h.window, 'pointermove', { pointerType: 'touch', pointerId: 8, clientX: 516, clientY: 354 });
   assert(grip.moved, 'An intentional drag engages the carry motion');
+  h.dispatch(h.window, 'pointermove', { pointerType: 'touch', pointerId: 8, clientX: 520, clientY: 355 });
+  assert.deepEqual(state.impactAudio.cues, ['pickup'], 'A continuous drag has a single grip sound');
+  state.physics.grabbedOnSupport = true;
+  h.dispatch(h.window, 'pointerup', { pointerType: 'touch', pointerId: 8, buttons: 0 });
+  state.officeGrab = grip; state.physics.grabbedOnSupport = false;
+  h.dispatch(h.window, 'pointerup', { pointerType: 'touch', pointerId: 8, buttons: 0 });
+  state.officeGrab = grip;
+  h.dispatch(h.window, 'pointercancel', { pointerType: 'touch', pointerId: 8, buttons: 0 });
+  assert.deepEqual(state.impactAudio.cues, ['pickup', 'setdown', 'release'], 'Supported, airborne and cancelled releases sound differently');
+}
+{
+  const { state } = setup();
+  Object.assign(state, {
+    phase: 'office', time: 1, lastShot: 0, pickup: { active: true }, weapon: 'pistol',
+    weaponRay: new THREE.Raycaster(), weaponCamera: state.camera, held: new THREE.Object3D(),
+    phoneMemes: { launch: noop }, heldToolWorldPose: () => new THREE.Matrix4(),
+    latteTool: { root: new THREE.Group() }, latteEffects: { launch: () => null },
+    tracer: noop, clearHeldTool: noop,
+  });
+  state.physics.projectileHit = () => null;
+  state.shoot(); assert.deepEqual(state.impactAudio.cues, [], 'No shot sound while a tool is still being picked up');
+  state.pickup.active = false; state.shoot(); state.shoot();
+  assert.deepEqual(state.impactAudio.cues, ['pistol'], 'One audible report for one approved shot, even when it misses');
+  state.weapon = 'phone'; state.time++; state.shoot();
+  state.weapon = 'latte';
+  for (const shot of ['ice', 'straw', 'cup', null]) {
+    state.latteEffects.launch = () => shot;
+    state.time++; state.shoot();
+  }
+  assert.deepEqual(state.impactAudio.cues, ['pistol', 'phone', 'ice', 'straw', 'cup']);
 }

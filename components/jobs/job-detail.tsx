@@ -5,6 +5,8 @@ import { PortableText } from "@portabletext/react";
 import { XButton } from "@/components/ui/close-button";
 import TitleText from "@/components/ui/title-text";
 import { flipFace } from "@/components/ui/hover-flip";
+import { JobApplication } from "./job-application";
+import { postingSource } from "./breakout/noticeboard-postings";
 import type { JobsSceneJob } from "./jobs-office-scene";
 import styles from "./jobs-office-scene.module.css";
 
@@ -25,7 +27,10 @@ function JobStarDivider() {
 
 const descriptionComponents = { block: { divider: JobStarDivider } };
 
-export function JobApplicationLink({ job }: { job: JobsSceneJob }) {
+export function JobApplicationAction({ job }: { job: JobsSceneJob }) {
+  if (postingSource(job) === "pathetic") {
+    return <JobApplication key={job.slug} job={job} triggerClass={styles.detailLink} />;
+  }
   if (!job.applyUrl) return null;
   const external = job.applyUrl.startsWith("http");
   return <a className={styles.detailLink} href={job.applyUrl} target={external ? "_blank" : undefined}
@@ -61,7 +66,7 @@ export const JobDetail = forwardRef<HTMLElement, { job: JobsSceneJob; onClose():
       <article ref={ref} className={`${styles.detail} ${className}`} data-active-job={job.key} aria-label={`${job.title} job details`}>
         <XButton className={styles.detailClose} onClick={onClose} aria-label="Close job details" />
         <JobDetailContents job={job} />
-        <JobApplicationLink job={job} />
+        <JobApplicationAction job={job} />
       </article>
     );
   },
