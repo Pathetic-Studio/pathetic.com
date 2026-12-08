@@ -15,8 +15,7 @@ try {
     const source = await fs.readFile(path.join(root, "components/jobs/breakout/" + file + ".ts"), "utf8");
     await fs.writeFile(path.join(dir, dest), ts.transpileModule(source
       .replace('"./noticeboard-art"', '"./art.mjs"').replace('"./noticeboard-postings"', '"./designs.mjs"')
-      .replace('"./noticeboard-pins"', '"./pins.mjs"').replace('"./sticker-outline"', '"./outline.mjs"')
-      .replace('"../jobs-data"', '"./jobs.mjs"'), {
+      .replace('"./noticeboard-pins"', '"./pins.mjs"').replace('"./sticker-outline"', '"./outline.mjs"'), {
       compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
     }).outputText);
   }
@@ -39,22 +38,19 @@ try {
     assert.equal(url.searchParams.get("campaign"), "site"); assert.equal(url.hash, "#open");
     assert.equal(boardLocationUrl(url, location("")).href, shared.href, "Reset removes just the noticeboard parameters");
   }
-  await transpile("../jobs-data", "jobs.mjs");
   await transpile("preview-jobs", "roles.mjs");
   const { BREAKOUT_JOBS, jobsWithNoticeboardColors } = await import(pathToFileURL(path.join(dir, "roles.mjs")));
   const { filterPostings, postingDesign } = await import(pathToFileURL(path.join(dir, "designs.mjs")));
-  for (const query of ["creative strategist", "brand marketing", "creative experimentation"]) {
-    const matches = filterPostings(BREAKOUT_JOBS, { source: "pathetic", team: "Creative", query });
-    assert.deepEqual(matches.map(job => job.slug), ["creative-strategist"], "The sticker, role and team names should all find the posting");
+  assert.deepEqual(BREAKOUT_JOBS.map(job => job.slug).sort(), ["account-manager", "creative-producer"]);
+  for (const query of ["account manager", "Account Management", "manager full time"]) {
+    const matches = filterPostings(BREAKOUT_JOBS, { source: "pathetic", team: "Account Management", query });
+    assert.deepEqual(matches.map(job => job.slug), ["account-manager"], "The job title, type and employment terms should find the posting");
   }
   const producerFilter = { source: "pathetic", team: "Production", query: "producer" };
   const [producer] = filterPostings(BREAKOUT_JOBS, producerFilter);
   assert.equal(producer?.slug, "creative-producer");
   assert.equal(filterPostings(BREAKOUT_JOBS, { ...producerFilter, source: "partner" }).length, 0);
-  await fs.access(path.join(root, "public", postingDesign(producer).print.src));
-  assert.equal(new Set(BREAKOUT_JOBS.map(j => j.slug)).size, BREAKOUT_JOBS.length);
-  const partner = BREAKOUT_JOBS.find(job => job.slug === "designer");
-  assert.deepEqual([partner.source, partner.applyLabel, partner.applyUrl], ["partner", "Apply", "https://google.com/"]);
+  assert.equal(filterPostings(BREAKOUT_JOBS, { source: "partner", team: null, query: "" }).length, 0);
   for (const { slug } of BREAKOUT_JOBS) {
     const direct = location("view=jobs&source=partner&type=design&q=remote", slug);
     assert.equal(direct.view, "board");
@@ -69,9 +65,11 @@ try {
   }
   assert.equal(boardPathSlug("/jobs-breakout"), "");
   for (const p of ["/jobs", "/jobs-breakout-old/designer", "/jobs-breakout/designer/extra"]) assert.equal(boardPathSlug(p), undefined);
-  const edited = jobsWithNoticeboardColors({ creative_strategist: { textColor: { hex: "#382038" } } });
-  assert.equal(edited[1].textColor, "#382038"); assert.equal(edited[1].panelColor, BREAKOUT_JOBS[1].panelColor);
-  assert.deepEqual(edited[2], BREAKOUT_JOBS[2]);
+  const edited = jobsWithNoticeboardColors({ account_manager: { textColor: { hex: "#382038" } } });
+  const account = BREAKOUT_JOBS.find(job => job.slug === "account-manager");
+  const editedAccount = edited.find(job => job.slug === account.slug);
+  assert.equal(editedAccount.textColor, "#382038"); assert.equal(editedAccount.panelColor, account.panelColor);
+  assert.deepEqual(edited.find(job => job.slug === producer.slug), producer);
   await transpile("sticker-outline", "outline.mjs");
   const { printOutline, nearestEdge, edgeAt, measureOutline, stickerGrip, curlProfile, CURL_SLICES, advancePeelEdge, wrap } = await import(pathToFileURL(path.join(dir, "outline.mjs")));
   const rect = printOutline(null, 80, 60);
@@ -119,7 +117,13 @@ try {
   const { curlPaintBounds } = await import(pathToFileURL(path.join(dir, "renderer.mjs")));
   const require = createRequire(import.meta.url);
   const sharp = createRequire(require.resolve("next/package.json"))("sharp");
-  const designer = postingDesign(partner).print, printHeight = designer.height / designer.width;
+  for (const job of [producer, account]) {
+    const { print } = postingDesign(job);
+    assert.ok(print, `${job.title} needs its own die-cut sticker`);
+    const image = await sharp(path.join(root, "public", print.src)).metadata();
+    assert.deepEqual([image.width, image.height, image.hasAlpha], [print.width, print.height, true]);
+  }
+  const designer = postingDesign({ key: "preview-designer" }).print, printHeight = designer.height / designer.width;
   const sampleWidth = 224, sampleHeight = Math.round(sampleWidth * printHeight);
   const alpha = await sharp(path.join(root, "public", designer.src)).resize(sampleWidth, sampleHeight, { fit: "fill" }).ensureAlpha().raw().toBuffer();
   const silhouette = printOutline(alpha, sampleWidth, sampleHeight), centre = measureOutline(silhouette);

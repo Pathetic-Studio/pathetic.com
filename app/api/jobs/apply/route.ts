@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { OPEN_JOBS } from "@/components/jobs/jobs-data";
 import { BREAKOUT_JOBS } from "@/components/jobs/breakout/preview-jobs";
 import { postingSource } from "@/components/jobs/breakout/noticeboard-postings";
 import { sendContactMail } from "@/lib/contact-mail";
@@ -6,6 +7,7 @@ import { JOB_APPLICATION_LIMITS, JOB_PORTFOLIO_MAX_BYTES } from "@/lib/job-appli
 
 export const runtime = "nodejs";
 
+const internalJobs = [...OPEN_JOBS, ...BREAKOUT_JOBS].filter(role => postingSource(role) === "pathetic");
 const requestLimit = JOB_PORTFOLIO_MAX_BYTES + 128 * 1024;
 const tooLarge = "Please use a portfolio or CV of 3 MB or less.";
 const invalidFile = "Please upload a PDF, DOC, DOCX, JPG or PNG file.";
@@ -61,7 +63,7 @@ export async function POST(request: Request) {
     }
 
     const slug = textField(form, "job");
-    const job = BREAKOUT_JOBS.find(role => role.slug === slug && postingSource(role) === "pathetic");
+    const job = internalJobs.find(role => role.slug === slug);
     if (!job) return error("This role does not accept applications here.", 404);
     const name = textField(form, "name");
     const email = textField(form, "email");

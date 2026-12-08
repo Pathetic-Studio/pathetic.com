@@ -247,8 +247,8 @@ export function curlProfile(outline: EdgePoint[], position: number, lift: number
   const radius = depth * (.20 - .035 * corner + .012 * deepPull);
   const hingeX = edge.x - depth * edge.nx, hingeY = edge.y - depth * edge.ny;
 
-  // These samples describe the silhouette for its shadow. The visible fold
-  // itself samples the full print, so even a fine corner keeps its exact cut.
+  // These samples bound the canvas for the lifted paper and its shadow.
+  // The renderer samples the print's alpha for the shape of both.
   const count = outline.length;
   const along = new Float32Array(count), free = new Float32Array(count);
   let extent = 0, maxLength = 0;

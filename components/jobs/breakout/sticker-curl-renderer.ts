@@ -1,9 +1,9 @@
-import { CURL_SLICES, type curlProfile } from "./sticker-outline";
+import type { curlProfile } from "./sticker-outline";
 
 export type PrintImage = HTMLImageElement | HTMLCanvasElement;
 type Pose = ReturnType<typeof curlProfile>;
 const light = { x: -.34, y: .47, z: .814 };
-const shadowDrift = .66, shadowSoftness = .19;
+const shadowDrift = .66, shadowSoftness = .075;
 const vertex = `#version 300 es
 uniform vec4 paperRect;
 out vec2 p;
@@ -20,7 +20,6 @@ precision highp float;
 uniform sampler2D printMap, stockMap;
 uniform vec2 hinge, normal;
 uniform float height, span, maxLength, radius, angle, pixel, lod;
-uniform float lengths[${CURL_SLICES}];
 in vec2 p;
 out vec4 colour;
 const float PI = 3.14159265;
@@ -42,50 +41,66 @@ Bend section() {
 vec2 arcPoint(Bend b, float turn) {
   return turn <= b.joint ? b.inner * unitArc(turn) : b.offset + b.outer * unitArc(turn);
 }
-vec2 tipPoint(Bend b, float length, out float turn) {
-  turn = length < b.jointLength ? length / b.inner : min(b.end, b.joint + (length - b.jointLength) / b.outer);
-  return arcPoint(b, turn) + max(0., length - b.curvedLength) * vec2(cos(turn), sin(turn));
-}
-float freeLength(float t) {
-  float i = clamp((t / span * .5 + .5) * ${CURL_SLICES - 1}., 0., ${CURL_SLICES - 1}.);
-  int a = int(floor(i));
-  return mix(lengths[a], lengths[min(a + 1, ${CURL_SLICES - 1})], fract(i));
-}
-vec4 ink(vec2 p, float mip) {
+vec4 ink(vec2 p, float mip, float footprint) {
   vec2 size = vec2(1., height), st = p / size + .5;
   vec2 edge = min(st, 1. - st) * size;
-  float coverage = clamp(min(edge.x, edge.y) / pixel + .5, 0., 1.);
+  float coverage = clamp(min(edge.x, edge.y) / footprint + .5, 0., 1.);
   if (coverage == 0.) return vec4(0.);
   return textureLod(printMap, st, mip) * coverage;
 }
 vec4 over(vec4 top, vec4 below) { return top + below * (1. - top.a); }
 
-float castShadow(Bend bend, float t, float s) {
-  vec2 shadowDirection = -light.xy / light.z;
-  float length = freeLength(t);
-  if (length < pixel * .15) return 0.;
-  float tipAngle;
-  vec2 tip = tipPoint(bend, length, tipAngle);
-  // Move the sampled silhouette away from the light as the paper lifts.
-  t -= dot(tangent(), shadowDirection) * tip.y * ${shadowDrift};
-  length = freeLength(t);
-  if (length < pixel * .15) return 0.;
-  tip = tipPoint(bend, length, tipAngle);
-  float k = dot(normal, shadowDirection);
-  float end = tip.x + k * tip.y;
-  vec2 crest = arcPoint(bend, min(tipAngle, PI * .5 + atan(k)));
-  float peak = max(end, crest.x + k * crest.y);
-  float blur = pixel + tip.y * ${shadowSoftness};
-  return .32 * smoothstep(.0004, .019, tip.y)
-    * smoothstep(min(0., end) - blur, min(0., end) + blur, s)
-    * (1. - smoothstep(peak - blur, peak + blur, s));
+// Follow the light ray back to the printed sheet. Transparent gaps between
+// protruding parts of a die cut also stay transparent in its cast shadow.
+float casterAlpha(float t, float q, float z, float drift) {
+  if (q < 0. || q > maxLength + pixel || z <= 0.) return 0.;
+  vec2 source = hinge + tangent() * (t - drift * z) + normal * q;
+  float footprint = max(pixel, z * ${shadowSoftness});
+  float alpha = ink(source, lod + log2(footprint / pixel), footprint).a;
+  return alpha * smoothstep(0., .019, z);
+}
+float arcShadow(float t, float s, float k, float drift, float phase, float scale,
+                vec2 offset, float r, float start, float end, float startLength) {
+  // Along the light direction a circular arc projects to
+  // offset.x + k * offset.y + r * (k + scale * sin(turn - phase)).
+  float center = offset.x + k * offset.y + r * k;
+  float extent = r * scale;
+  float crestHeight = offset.y + r * (1. + k / scale);
+  float blur = max(pixel, crestHeight * ${shadowSoftness});
+  if (s < center - extent || s > center + extent + blur) return 0.;
+  float a = asin(clamp((s - center) / extent, -1., 1.));
+  vec2 turns = vec2(phase + a, phase + PI - a);
+  float alpha = 0.;
+  for (int i = 0; i < 2; ++i) {
+    float turn = turns[i];
+    if (turn >= start && turn <= end) {
+      float q = startLength + r * (turn - start);
+      float z = offset.y + r * (1. - cos(turn));
+      alpha = max(alpha, casterAlpha(t, q, z, drift));
+    }
+  }
+  return alpha * (1. - smoothstep(extent - blur, extent + blur, s - center));
+}
+float castShadow(Bend b, float t, float s) {
+  vec2 direction = -light.xy / light.z;
+  float k = dot(normal, direction), drift = dot(tangent(), direction) * ${shadowDrift};
+  float phase = atan(k), scale = sqrt(1. + k * k);
+  float alpha = arcShadow(t, s, k, drift, phase, scale, vec2(0.), b.inner, 0., b.joint, 0.);
+  alpha = max(alpha, arcShadow(t, s, k, drift, phase, scale, b.offset, b.outer, b.joint, b.end, b.jointLength));
+  vec2 end = arcPoint(b, b.end);
+  float slope = cos(b.end) + k * sin(b.end);
+  if (abs(slope) > .0001) {
+    float extra = (s - end.x - k * end.y) / slope;
+    if (extra >= 0.) alpha = max(alpha, casterAlpha(t, b.curvedLength + extra, end.y + extra * sin(b.end), drift));
+  }
+  return .32 * alpha;
 }
 
 void paperLayer(inout vec4 dst, float t, float q, float turn, float coverage, float shadow) {
   if (q < 0. || q > maxLength + pixel) return;
   vec2 source = hinge + tangent() * t + normal * q;
   float zNormal = cos(turn);
-  vec4 print = ink(source, lod + min(1.2, -.38 * log2(max(.09, abs(zNormal)))));
+  vec4 print = ink(source, lod + min(1.2, -.38 * log2(max(.09, abs(zNormal)))), pixel);
   if (print.a < .001) return;
   vec3 face = vec3(-normal * sin(turn), zNormal);
   vec3 rgb = print.rgb / print.a;
@@ -108,7 +123,7 @@ void arcLayers(inout vec4 dst, float t, float dx, float r, float start, float en
   if (a >= start && a <= end) paperLayer(dst, t, startLength + r * (a - start), a, coverage, shadow);
 }
 void main() {
-  colour = ink(p, lod);
+  colour = ink(p, lod, pixel);
   float t = dot(p - hinge, tangent()), s = dot(p - hinge, normal);
   if (abs(t) > span + maxLength * .6 || abs(s) > maxLength * 1.6 + pixel) return;
   Bend bend = section();
@@ -141,8 +156,8 @@ export function curlPaintBounds(pose: Pose, lengths: Float32Array, height: numbe
     bottom = Math.min(bottom, y - ny * shift); top = Math.max(top, y - ny * shift);
   }
 
-  // The cast shadow uses the same linearly interpolated silhouette as the shader.
-  // Bound its displacement and penumbra at each end of every occupied slice.
+  // Bound the light projection conservatively. Its visible coverage comes
+  // from the original alpha in the shader, including holes and fine cutouts.
   const slope = -(nx * light.x + ny * light.y) / light.z;
   const near = Math.min(0, cosine) + (Math.min(0, slope) - shadowSoftness) * rise;
   const far = 1 + (Math.max(0, slope) + shadowSoftness) * rise;
@@ -160,7 +175,8 @@ export function curlPaintBounds(pose: Pose, lengths: Float32Array, height: numbe
     bottom = Math.min(bottom, y + minY * q + Math.min(0, dy));
     top = Math.max(top, y + maxY * q + Math.max(0, dy));
   }
-  return { left, right, bottom, top };
+  const feather = pose.maxLength * rise * shadowSoftness;
+  return { left: left - feather, right: right + feather, bottom: bottom - feather, top: top + feather };
 }
 
 export function createCurlRenderer(redraw: () => void, lost: () => void) {
@@ -180,7 +196,7 @@ export function createCurlRenderer(redraw: () => void, lost: () => void) {
   gl.useProgram(program);
   const uniform = (name: string) => gl.getUniformLocation(program, name)!;
   const u = { paperRect: uniform("paperRect"), hinge: uniform("hinge"), normal: uniform("normal"), span: uniform("span"), maxLength: uniform("maxLength"), radius: uniform("radius"),
-    angle: uniform("angle"), height: uniform("height"), pixel: uniform("pixel"), lod: uniform("lod"), lengths: uniform("lengths[0]") };
+    angle: uniform("angle"), height: uniform("height"), pixel: uniform("pixel"), lod: uniform("lod") };
   gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
   const texture = (unit: number, name: string, wrap: number) => {
     const map = gl.createTexture()!;
@@ -253,7 +269,7 @@ export function createCurlRenderer(redraw: () => void, lost: () => void) {
         }
         gl.uniform1f(u.span, pose.span); gl.uniform1f(u.maxLength, pose.maxLength);
         gl.uniform2f(u.hinge, pose.hingeX, pose.hingeY); gl.uniform2f(u.normal, pose.edge.nx, pose.edge.ny);
-        gl.uniform1f(u.radius, pose.radius); gl.uniform1f(u.angle, pose.angle); gl.uniform1fv(u.lengths, lengths);
+        gl.uniform1f(u.radius, pose.radius); gl.uniform1f(u.angle, pose.angle);
         previousPose = pose;
       }
       gl.uniform1f(u.pixel, 1 / pixels); gl.uniform1f(u.lod, Math.max(0, Math.log2(sourceWidth / pixels)));

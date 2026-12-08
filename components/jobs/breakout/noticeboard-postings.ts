@@ -55,6 +55,9 @@ const designs: Record<string, PostingDesign> = {
   "creative-producer": sticker({
     src: artwork + "creative-producer.webp", width: 1472, height: 1081,
   }, 1.27, -.035, -.04),
+  "account-manager": sticker({
+    src: artwork + "account-manager.webp", width: 1481, height: 1461,
+  }, 1.12, .048, .065),
 };
 
 export const postingDesign = (job: JobsSceneJob) => designs[job.key] ?? paper;
