@@ -109,6 +109,8 @@ vm.runInNewContext(ts.transpileModule(radioSource, { compilerOptions: {
   exports: radioModule, performance: { now: () => 0 },
   requestAnimationFrame(callback) { frame = callback; return 1; }, cancelAnimationFrame() { frame = undefined; },
 });
+assert.equal(radioModule.DEFAULT_OFFICE_RADIO_TRACK, '/audio/i-want-to-break-free.mp3');
+await fs.access(new URL('../public' + radioModule.DEFAULT_OFFICE_RADIO_TRACK, import.meta.url));
 for (const interrupt of [false, true]) {
   radio.paused = false;
   const stop = radioModule.windDownOfficeRadio(radio, () => stops++);

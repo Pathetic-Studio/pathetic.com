@@ -1,12 +1,10 @@
 import type { Metadata } from "next";
-import { existsSync } from "node:fs";
-import { join } from "node:path";
 import { notFound } from "next/navigation";
 import JobsBreakout from "@/components/jobs/breakout/jobs-breakout";
 import { BREAKOUT_JOBS, jobsWithNoticeboardColors, type NoticeboardColors } from "@/components/jobs/breakout/preview-jobs";
 import { readBoardLocation } from "@/components/jobs/breakout/noticeboard-location";
 import { postingType } from "@/components/jobs/breakout/noticeboard-postings";
-import { OFFICE_RADIO_FALLBACK } from "@/lib/office-radio";
+import { DEFAULT_OFFICE_RADIO_TRACK } from "@/lib/office-radio";
 
 type Params = { role?: string[] };
 type PageProps = { params: Promise<Params>; searchParams: Promise<Record<string, string | string[] | undefined>> };
@@ -46,10 +44,7 @@ export const dynamic = "force-dynamic";
 
 export default async function JobsBreakoutPreview({ params, searchParams }: PageProps) {
   const job = roleForPath(await params);
-  const previewTrack = "/audio/i-want-to-break-free.mp3";
-  const localTrack = process.env.NODE_ENV === "development" && existsSync(join(process.cwd(), "public", previewTrack));
-  const radioSource = process.env.NEXT_PUBLIC_OFFICE_RADIO_AUDIO_URL ||
-    (localTrack ? previewTrack : OFFICE_RADIO_FALLBACK);
+  const radioSource = process.env.NEXT_PUBLIC_OFFICE_RADIO_AUDIO_URL?.trim() || DEFAULT_OFFICE_RADIO_TRACK;
   const query = await searchParams;
   const get = (key: string) => {
     const value = query[key];

@@ -10,7 +10,7 @@ const source = await fs.readFile(path.join(root, 'components/jobs/breakout/engin
 const ast = ts.createSourceFile('engine.ts', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
 const engine = ast.statements.find(node => ts.isClassDeclaration(node) && node.name.text === 'BreakoutEngine');
 const meleePredicate = ast.statements.find(node => ts.isVariableStatement(node) && node.declarationList.declarations.some(d => d.name.getText(ast) === 'isMeleeTool'));
-const names = ['start', 'resumeOfficeMedia', 'pauseOfficeMedia', 'pauseRadio', 'tuneRadio', 'bindEvents', 'endLookDrag', 'setPaused', 'openJob', 'updatePointer', 'updateVegetationPointer', 'look', 'beginCorpseDrag', 'moveCorpseDrag', 'finishCorpseDrag', 'finishOfficeGrab', 'shoot'];
+const names = ['start', 'resumeOfficeMedia', 'pauseOfficeMedia', 'pauseRadio', 'tuneRadio', 'bindEvents', 'endLookDrag', 'setPaused', 'openJob', 'updatePointer', 'updateVegetationPointer', 'look', 'beginCorpseDrag', 'moveCorpseDrag', 'finishCorpseDrag', 'finishOfficeGrab', 'pickupAt', 'interact', 'shoot'];
 const members = names.map(name => {
   const member = engine.members.find(node => node.name?.getText(ast) === name);
   assert(member, `Exercise the actual ${name} implementation`);
@@ -21,7 +21,7 @@ const compiled = ts.transpileModule(`${meleePredicate.getText(ast)}\nclass Input
 }).outputText;
 const noop = () => {};
 
-function setup() {
+function setup({ officePicking = false } = {}) {
   const listeners = new Map(), captures = new Set(), clicks = [], swings = [], jobs = [], document = { pointerLockElement: null, hidden: false, exitPointerLock: noop };
   class HTMLElement {
     constructor(selector) { this.selector = selector; }
@@ -54,7 +54,6 @@ function setup() {
     hammer: { setActive: noop, swing: () => swings.push(true) }, callbacks: { error: noop, job: job => jobs.push(job) },
     beginOfficeGrab: () => false, grabTarget: new THREE.Vector3(), physics: { endGrab: noop }, updateCursor: noop, beginStarDrag: () => false, moveStarDrag: noop, finishStarDrag: noop,
     emit: noop, dropTool: noop, equip: noop,
-    interact(pickupOnly = false) { clicks.push({ pickupOnly, pointer: this.pointer.toArray() }); },
     listen(target, type, callback) {
       if (!listeners.has(target)) listeners.set(target, new Map());
       const types = listeners.get(target);
@@ -62,6 +61,7 @@ function setup() {
       types.get(type).push(callback);
     },
   });
+  if (!officePicking) state.interact = (pickupOnly = false) => clicks.push({ pickupOnly, pointer: state.pointer.toArray() });
   function dispatch(target, type, fields = {}) {
     const event = { type, target: canvas, pointerType: 'mouse', pointerId: 1, button: 0, buttons: 1,
       clientX: 500, clientY: 350, movementX: 0, movementY: 0, isPrimary: true, preventDefault: noop, ...fields };
@@ -74,6 +74,37 @@ function setup() {
     dispatch(window, 'pointerup', { buttons: 0, ...fields });
   };
   return { state, canvas, window, document, captures, clicks, swings, jobs, card, nav, dispatch, rightDown, leftClick };
+}
+
+// The same click that exchanges tools must never use either of them.
+const deskTools = ['pistol', 'hammer', 'phone', 'latte', 'bat'];
+for (const pointerType of ['mouse', 'touch']) {
+  const { state, leftClick } = setup({ officePicking: true });
+  state.phase = 'office';
+  state.equipment.isRadio = () => false;
+  state.pickup = { active: false };
+  const object = new THREE.Object3D();
+  const hit = { object, distance: 4 };
+  state.pickOfficeItem = () => hit;
+  state.equip = id => { state.weapon = id; };
+  let uses = 0;
+  state.shoot = () => { uses++; };
+  for (const held of deskTools) {
+    for (const next of deskTools.filter(id => id !== held)) {
+      state.weapon = held;
+      object.userData.weapon = next;
+      leftClick({ pointerType });
+      assert.equal(state.weapon, next, `${pointerType}: ${held} to ${next}`);
+      assert.equal(uses, 0);
+      assert.equal(state.shooting, false);
+    }
+  }
+  state.weapon = 'phone';
+  object.userData.weapon = 'latte';
+  hit.distance = 9;
+  leftClick({ pointerType });
+  assert.equal(state.weapon, 'phone', 'Distant props stay out of reach');
+  assert.equal(uses, 1, 'A click away from a reachable pickup still uses the held tool');
 }
 
 // Ordinary desktop clicks generate pointerdown followed by mousedown. They

@@ -54,8 +54,7 @@ try {
         closestHit(ray, reach) { return ray.intersectObjects(targets, false).find(hit => hit.distance <= reach); },
         hit(object, point) { hits.push({ object, point: point.clone() }); },
       };
-      let swishes = 0;
-      const toolView = new CursorHammer(scene, physics, resources, () => {}, () => swishes++);
+      const toolView = new CursorHammer(scene, physics, resources, () => {});
       if (model) toolView.setModel(model);
       toolView.useTool(tool);
       const camera = new THREE.PerspectiveCamera(fov, aspect, .06, 450);
@@ -116,13 +115,11 @@ try {
           assert(toolView.root.position.distanceTo(camera.position)<1.9, 'Each strike must return to its near-camera pose');
         }
         const [first, second] = probes;
-        const previousSwishes = swishes;
         hits.length = 0; pointAt(first[1]); toolView.swing(ray); step(.05);
         pointAt(second[1]); toolView.swing(ray);
-        assert.equal(swishes, previousSwishes + 1, 'A buffered click waits for the next visible swing before playing its whoosh');
+        assert.equal(hits.length, 0, 'A buffered click waits for visible contact');
         for (let i=0; i<100; i++) step(1/60);
         assert.equal(hits.length, 2, 'Two deliberate clicks should produce two swings');
-        assert.equal(swishes, previousSwishes + 2);
         assert(hits[1].point.distanceTo(second[1]) < .008);
         // Repeated hits at the same point should have visibly different arcs,
         // for the same distance travelled (independent of random timing).

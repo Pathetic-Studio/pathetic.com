@@ -78,7 +78,7 @@ export class BreakoutEngine {
   private returningTools = new Map<DeskTool, ReturningTool>();
   private officeGrab: { pointerId: number; x: number; y: number; distance: number; carryDistance: number; moved: boolean } | null = null;
   private grabTarget = new THREE.Vector3();
-  private officeCursor: "default" | "pointer" | "grab" = "default";
+  private officeCursor: "default" | "pointer" | "grab" | "crosshair" = "default";
   private officePickRay = new THREE.Ray();
   private officePickRevision = -1;
   private officePick?: THREE.Intersection;
@@ -210,7 +210,7 @@ export class BreakoutEngine {
     this.weaponScene.add(new THREE.HemisphereLight(0xfff2da, 0x45443b, .65));
     const weaponLight = new THREE.DirectionalLight(0xfff2da, 1.7); weaponLight.position.set(-2, 4, 2); this.weaponScene.add(weaponLight);
     this.weaponCamera.add(this.held); this.weaponScene.add(this.weaponCamera); this.held.visible = false;
-    this.hammer = new CursorHammer(this.scene, this.physics, this.resources, () => this.checkEscape(), () => this.impactAudio.action("swing"));
+    this.hammer = new CursorHammer(this.scene, this.physics, this.resources, () => this.checkEscape());
     this.resources.push(this.effectGeometry, this.effectMaterial, this.dustMaterial);
     this.pigeon = new PigeonFlyby(this.scene, this.renderer, this.resources, terrainHeight, this.compileScene);
     for (const batch of [this.flashInstances, this.dustInstances]) {
@@ -1050,7 +1050,11 @@ export class BreakoutEngine {
       if (!this.compact && !this.boardOpen) this.renderer.domElement.focus({ preventScroll: true });
     }
   };
-  fire = () => { this.look(0, 0); this.interact(); this.shooting = true; };
+  fire = () => {
+    const held = this.weapon;
+    this.look(0, 0); this.interact();
+    this.shooting = !!held && this.weapon === held && this.phase === "office";
+  };
   stopFiring = () => { this.shooting = false; };
   lockPointer = () => { void this.renderer.domElement.requestPointerLock()?.catch(() => { /* Drag-to-look remains available. */ }); };
 
@@ -1166,6 +1170,12 @@ export class BreakoutEngine {
     return this.officePick;
   }
 
+  private pickupAt(hit?: THREE.Intersection) {
+    if (!hit || hit.distance >= 8) return;
+    const id = hit.object.userData.weapon as WeaponId | undefined;
+    if (id && id !== this.weapon) return WEAPONS.find(tool => tool.id === id);
+  }
+
   interact = (pickupOnly = false) => {
     if (!this.active || this.paused || this.autoDemolition || this.phase === "escaping") return;
     if (this.phase === "landscape") {
@@ -1178,11 +1188,10 @@ export class BreakoutEngine {
       this.updateCursor();
       return;
     }
-    if ((this.weapon !== "phone" && this.weapon !== "latte") || pickupOnly) {
-      const hit = this.pickOfficeItem();
-      if (!this.weapon && hit && this.equipment.isRadio(hit.object)) { this.tuneRadio(); return; }
-      if (hit && hit.distance < 8 && hit.object.userData.weapon) { this.equip(hit.object.userData.weapon); return; }
-    }
+    const hit = this.pickOfficeItem();
+    if (!this.weapon && hit && this.equipment.isRadio(hit.object)) { this.tuneRadio(); return; }
+    const tool = this.pickupAt(hit);
+    if (tool) { this.equip(tool.id); return; }
     if (!pickupOnly) this.shoot();
   };
 
@@ -1520,7 +1529,7 @@ export class BreakoutEngine {
   };
 
   private updateCursor() {
-    let cursor = this.officeGrab ? "grabbing" : this.weapon ? "crosshair" : this.officeCursor;
+    let cursor = this.officeGrab ? "grabbing" : this.officeCursor;
     this.hoveredStar = null;
     if (this.phase === "landscape") {
       cursor = "default";
@@ -1550,11 +1559,13 @@ export class BreakoutEngine {
   private emit() {
     let prompt = this.weapon ? "Break the walls. Find what’s outside." : "Pick a tool from the desk";
     if (this.phase === "office") {
-      const hit = !this.weapon && this.pointerInside && !this.officeGrab ? this.pickOfficeItem() : null;
-      const radio = !!hit && this.equipment.isRadio(hit.object);
-      this.officeCursor = radio ? "pointer" : hit && (hit.object.userData.weapon || this.physics.canGrab(hit.object)) ? "grab" : "default";
+      const hit = this.pointerInside && !this.officeGrab && !this.autoDemolition ? this.pickOfficeItem() : undefined;
+      const tool = this.pickupAt(hit);
+      const radio = !this.weapon && hit && this.equipment.isRadio(hit.object);
+      const grabbable = tool || (!this.weapon && hit && this.physics.canGrab(hit.object));
+      this.officeCursor = radio ? "pointer" : grabbable ? "grab" : this.weapon ? "crosshair" : "default";
       if (radio) prompt = this.radioManuallyPaused ? "Play the radio" : "Stop the radio";
-      if (hit?.object.userData.weapon) prompt = `Pick up ${WEAPONS.find(w => w.id === hit.object.userData.weapon)?.name}`;
+      else if (tool) prompt = `Pick up ${tool.name}`;
       else if (isMeleeTool(this.weapon)) prompt = "Point at a surface. Click to swing.";
     } else if (this.phase === "escaping") prompt = "There’s more out there";
     else if (this.phase === "landscape") prompt = this.board ? "View the opportunities noticeboard" : "Choose a star. Find your next role.";

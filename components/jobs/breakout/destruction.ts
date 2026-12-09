@@ -281,10 +281,10 @@ export class OfficeDestruction {
     ray.far = far;
     const first = this.aimHits[0];
     if (first?.object.userData.pickupProxy) {
-      // A generous touch target can overlap a visible monitor or stereo. Only
-      // defer to the first real surface, so a solid object still occludes it.
+      // Desk tools can overlap in portrait or after a drop. Prefer the actual
+      // tool or equipment under the pointer over a neighbouring pickup proxy.
       const visible = this.aimHits.find(hit => !hit.object.userData.pickupProxy);
-      if (visible && this.propImpacts.has(visible.object.userData.propBody)) return visible;
+      if (visible && (visible.object.userData.weapon || this.propImpacts.has(visible.object.userData.propBody))) return visible;
     }
     return first;
   }

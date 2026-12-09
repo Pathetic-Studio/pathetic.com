@@ -12,7 +12,6 @@
 # Local design originals, review captures and generated working files.
 # Website assets are kept separately in public/.
 /output/
-/public/audio/i-want-to-break-free.mp3
 
 # next.js
 /.next/

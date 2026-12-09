@@ -231,6 +231,23 @@ try {
       assert.equal(physics.closestHit(ray, 7, true)?.object.userData.propBody, pistol.body,
         'Clicking the dropped pistol should select it again');
     }
+    // A finger can land on the phone inside the wider touch target of the bat.
+    const overlap = new THREE.Group();
+    overlap.position.set(0, 4, 4);
+    const face = new THREE.BoxGeometry(.18, .18, .04);
+    const phone = new THREE.Mesh(face, new THREE.MeshBasicMaterial());
+    phone.userData.weapon = 'phone';
+    const batProxy = new THREE.Mesh(face, pickupMaterial);
+    batProxy.scale.x = 2; batProxy.position.z = .05;
+    batProxy.userData = { pickupProxy: true, weapon: 'bat' };
+    overlap.add(batProxy, phone); scene.add(overlap);
+    physics.addProp(overlap, new THREE.Vector3(.18, .09, .1), 1);
+    overlap.updateMatrixWorld(true);
+    ray.set(new THREE.Vector3(0, 4, 4.5), new THREE.Vector3(0, 0, -1));
+    assert.equal(physics.closestHit(ray, 1, true)?.object, phone, 'The visible phone wins over the overlapping bat proxy');
+    ray.ray.origin.x = .13;
+    assert.equal(physics.closestHit(ray, 1, true)?.object, batProxy, 'The forgiving touch area still works beside the phone');
+    resources.push(face, phone.material);
     physics.dispose(); resources.forEach(resource => resource.dispose());
   }
   assert.equal(failures.length, 0, failures[0]);

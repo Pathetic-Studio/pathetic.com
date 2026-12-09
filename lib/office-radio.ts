@@ -1,7 +1,7 @@
 // Four milliseconds of silence lets the entry click unlock the same media
 // element that will play when the office first renders, including on iOS.
 const silence = "data:audio/wav;base64,UklGRkQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YSAAAACAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgA==";
-export const OFFICE_RADIO_FALLBACK = "/audio/office-radio.wav";
+export const DEFAULT_OFFICE_RADIO_TRACK = "/audio/i-want-to-break-free.mp3";
 let primed: HTMLAudioElement | undefined;
 
 export function primeOfficeRadio() {

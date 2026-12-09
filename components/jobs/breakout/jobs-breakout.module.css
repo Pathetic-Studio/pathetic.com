@@ -183,9 +183,11 @@
 
 .controls {
   --control-height: 34px;
+  --control-gutter: 28px;
+  --control-right: max(var(--control-gutter), env(safe-area-inset-right));
   position: fixed;
   z-index: 4;
-  right: max(28px, env(safe-area-inset-right));
+  right: var(--control-right);
   bottom: calc(24px + env(safe-area-inset-bottom));
   display: flex;
   align-items: flex-end;
@@ -262,10 +264,9 @@
   background: url("/images/jobs-breakout/selected-option.svg") center / contain no-repeat;
 }
 .choiceMenu[data-menu="Filter"] .choiceOption[aria-checked="true"] span::before { left: -7px; }
-.choiceMenu[data-board-filter] { position: relative; }
 .choiceMenu[data-board-filter] .choiceReveal {
-  position: absolute; left: -1px; bottom: calc(100% + 5px);
-  width: min(236px, calc(100vw - 24px));
+  position: absolute; right: 0; bottom: calc(100% + 5px);
+  width: min(236px, calc(100vw - var(--control-right) - max(var(--control-gutter), env(safe-area-inset-left))));
 }
 .choiceMenu[data-board-filter] .choiceOptions {
   border: 1px solid #111; padding: 12px; max-height: calc(100svh - 120px); background: #fff;
@@ -302,13 +303,13 @@
 .error a { color: #111; text-underline-offset: 3px; }
 @media (pointer: coarse), (max-width: 800px) {
   .jobDetail { max-height: calc(100svh - 120px); }
-  .controls { right: max(16px, env(safe-area-inset-right)); bottom: calc(16px + env(safe-area-inset-bottom)); gap: 8px; }
+  .controls { --control-gutter: 16px; bottom: calc(16px + env(safe-area-inset-bottom)); gap: 8px; }
 }
 @media (pointer: coarse) {
   .controls { --control-height: 40px; }
   .choiceOption { min-height: 30px; }
 }
 @media (max-width: 360px) {
-  .controls { right: max(12px, env(safe-area-inset-right)); gap: 6px; }
+  .controls { --control-gutter: 12px; gap: 6px; }
 }
 @media (prefers-reduced-motion: reduce) { .viewport canvas, .controls, .meterFill, .choiceMenu[data-menu="View"] { transition: none; } }

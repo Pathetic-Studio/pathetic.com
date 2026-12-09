@@ -53,7 +53,7 @@ export class CursorHammer {
   private strikeTime = .2;
   private returnTime = .29;
 
-  constructor(scene: THREE.Scene, private physics: OfficeDestruction, private resources: Resource[], private impact: (point: THREE.Vector3) => void, private onSwing?: () => void) {
+  constructor(scene: THREE.Scene, private physics: OfficeDestruction, private resources: Resource[], private impact: (point: THREE.Vector3) => void) {
     this.setModel(); this.root.visible = false; scene.add(this.root);
   }
 
@@ -124,7 +124,6 @@ export class CursorHammer {
     this.returnTime = (bat ? .34 : .29) * (.89 + .22 * Math.random());
     this.started = this.time;
     this.stage = "striking";
-    this.onSwing?.();
   }
 
   private updateHome(camera: THREE.PerspectiveCamera, aim: THREE.Raycaster, dt: number) {
