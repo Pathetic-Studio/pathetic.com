@@ -85,18 +85,19 @@ function makePencil(material: THREE.Material, resources: Resource[]) {
 
 /** Keep the same geometry and materials as the attached piece, expressed about
  * its centre of mass in the rigid body's axes. Child meshes can have their own pivots. */
-function rigidPart(source: THREE.Object3D, toLocal: THREE.Matrix4, empty: THREE.BufferGeometry, material: THREE.Material): Part {
+export function rigidPart(source: THREE.Object3D, toLocal: THREE.Matrix4, empty: THREE.BufferGeometry, material: THREE.Material, pivot?: THREE.Vector3): Part {
   const mesh = new THREE.Mesh(empty, material), bounds = new THREE.Box3();
   source.traverse(child => {
     if (!(child instanceof THREE.Mesh)) return;
     const copy = new THREE.Mesh(child.geometry, child.material);
+    copy.name = child.name;
     copy.matrixAutoUpdate = false; copy.matrix.multiplyMatrices(toLocal, child.matrixWorld);
     copy.castShadow = copy.receiveShadow = true;
     child.geometry.computeBoundingBox();
     bounds.union(child.geometry.boundingBox!.clone().applyMatrix4(copy.matrix));
     mesh.add(copy);
   });
-  const center = bounds.getCenter(new THREE.Vector3());
+  const center = pivot ?? bounds.getCenter(new THREE.Vector3());
   const shift = new THREE.Matrix4().makeTranslation(-center.x, -center.y, -center.z);
   for (const child of mesh.children) child.matrix.premultiply(shift);
   const half = bounds.getSize(new THREE.Vector3()).multiplyScalar(.5).max(new THREE.Vector3(.006, .005, .006));
@@ -106,7 +107,6 @@ function rigidPart(source: THREE.Object3D, toLocal: THREE.Matrix4, empty: THREE.
 
 export class CrtContents {
   private loose: PropShard[] = [];
-  private mountedParts: PropShard[] = [];
   private cup: Part;
   private cupBody?: Body;
   private ceramic: PropShard[];
@@ -149,16 +149,6 @@ export class CrtContents {
       shard(makePart(disk), .035, "plastic", new THREE.Vector3(-.28, .90, 2.8)),
       shard(makePart(pencil), .016, "wood", new THREE.Vector3(.32, .87, 2.6)),
     ];
-    const assembly = workshop.getObjectByName("Terminal assembly");
-    for (const part of assembly?.children ?? []) {
-      const p = makePart(part), tube = part.name === "Phosphor tube", steel = part.name === "Steel work desk";
-      this.mountedParts.push(shard(p, steel ? .48 : tube ? .16 : .10, steel ? "metal" : tube ? "glass" : "plastic",
-        new THREE.Vector3(p.center.x * .6, steel ? .15 : .55, steel ? .5 : 1.25)));
-    }
-    const board = workshop.getObjectByName("CRT circuit board");
-    if (board) {
-      this.mountedParts.push(shard(makePart(board), .24, "plastic", new THREE.Vector3(0, .24, .72)));
-    }
   }
 
   /** The loose objects on the sill go first. Its little terminal stays usable until the cabinet gives way. */
@@ -194,9 +184,8 @@ export class CrtContents {
     this.cupBody.angularVelocity.set(source.angularVelocity.x + 3, source.angularVelocity.y, source.angularVelocity.z - .9);
   }
 
-  releaseMountedParts(point: THREE.Vector3, direction: THREE.Vector3, power: number) {
+  emptyLedge(point: THREE.Vector3, direction: THREE.Vector3, power: number) {
     if (this.ledge.visible) this.spill(point, direction, power);
-    this.physics.shatterProp(this.cabinet, this.mountedParts, point, direction, Math.min(power, 1.5), { keepSource: true });
   }
 
   // Defer the actual split until Cannon has finished solving the contact.

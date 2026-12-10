@@ -2,6 +2,7 @@ import * as THREE from "three";
 import { lightWorkshopMaterial } from "./workshop-light";
 import { buildWorkshopChassis } from "./workshop-chassis";
 import { buildWorkshopCircuitBoard } from "./workshop-circuit-board";
+import { buildWorkshopTube } from "./workshop-tube";
 import { PartBuilder } from "./office-equipment";
 import type { Resource } from "./weapons";
 
@@ -56,48 +57,109 @@ function pipe(p: PartBuilder, points: Point[], radius: number, color: number) {
   );
 }
 
-function swatch(geometry: THREE.BufferGeometry, tile: number) {
-  const pos = geometry.getAttribute("position"),
-    normal = geometry.getAttribute("normal"),
-    box = geometry.boundingBox!;
-  const size = box.getSize(new THREE.Vector3()),
-    uv = new Float32Array(pos.count * 2);
-  for (let i = 0; i < pos.count; i++) {
-    const x = (pos.getX(i) - box.min.x) / (size.x || 1),
-      y = (pos.getY(i) - box.min.y) / (size.y || 1),
-      z = (pos.getZ(i) - box.min.z) / (size.z || 1);
-    const side = Math.abs(normal.getX(i)) > 0.72,
-      top = Math.abs(normal.getY(i)) > 0.72;
-    uv[i * 2] = ((tile % 4) + 0.008 + 0.984 * (side ? 1 - z : x)) / 4;
-    uv[i * 2 + 1] = (1 - Math.floor(tile / 4) + 0.008 + 0.984 * (top ? 1 - z : y)) / 2;
+function roundedOutline(path: THREE.Path, x: number, y: number, width: number, height: number, r: number) {
+  const right = x + width, top = y + height;
+  path.moveTo(x + r, y);
+  path.lineTo(right - r, y); path.quadraticCurveTo(right, y, right, y + r);
+  path.lineTo(right, top - r); path.quadraticCurveTo(right, top, right - r, top);
+  path.lineTo(x + r, top); path.quadraticCurveTo(x, top, x, top - r);
+  path.lineTo(x, y + r); path.quadraticCurveTo(x, y, x + r, y);
+  path.closePath();
+}
+
+function roundedHole(shape: THREE.Shape, x: number, y: number, width: number, height: number, radius: number) {
+  const hole = new THREE.Path();
+  roundedOutline(hole, x, y, width, height, radius);
+  shape.holes.push(hole);
+}
+
+/** The tapered side panels have open louvres. Both the inner and outer edges of
+ * the slots stay visible if the tube is pulled out of the cabinet. */
+function miniCabinet(p: PartBuilder) {
+  const ivory = 0xd6cbaa;
+  for (const side of [-1, 1]) {
+    const along = new THREE.Vector3(-side * .026, 0, -.149);
+    const length = along.length();
+    along.normalize();
+    const up = new THREE.Vector3(0, 1, 0);
+    const frame = new THREE.Matrix4().makeBasis(along, up, new THREE.Vector3().crossVectors(along, up));
+    frame.setPosition(side * .111, 0, .022);
+    const panel = new THREE.Shape([
+      new THREE.Vector2(0, .007), new THREE.Vector2(length, .021),
+      new THREE.Vector2(length, .177), new THREE.Vector2(0, .207),
+    ]);
+    for (let row = 0; row < 7; row++) {
+      const y = .065 + row * .013;
+      roundedHole(panel, .032, y, .084, .0065, .0026);
+      const louvre = new THREE.BoxGeometry(.081, .0025, .007).rotateX(side * .36);
+      louvre.translate(.074, y + .0062, -side * .0015).applyMatrix4(frame);
+      p.add(louvre, 0xb8ae90, [0, 0, 0]);
+    }
+    const sheet = new THREE.ExtrudeGeometry(panel, { depth: .003, bevelEnabled: false, curveSegments: 2 });
+    if (side > 0) sheet.translate(0, 0, -.003);
+    p.add(sheet.applyMatrix4(frame), ivory, [0, 0, 0]);
   }
-  geometry.setAttribute("uv", new THREE.BufferAttribute(uv, 2));
+  for (const roof of [false, true]) {
+    const outline = new THREE.Shape([
+      new THREE.Vector2(-.111, -.022), new THREE.Vector2(.111, -.022),
+      new THREE.Vector2(.085, .127), new THREE.Vector2(-.085, .127),
+    ]);
+    const lid = new THREE.ExtrudeGeometry(outline, { depth: .003, bevelEnabled: false }).rotateX(-Math.PI / 2);
+    const pos = lid.getAttribute("position");
+    for (let i = 0; i < pos.count; i++) {
+      const t = (.022 - pos.getZ(i)) / .149;
+      pos.setY(i, pos.getY(i) + (roof ? .204 - .030 * t : .007 + .014 * t));
+    }
+    lid.computeVertexNormals();
+    p.add(lid, roof ? 0xe4dbbd : 0xb5ac91, [0, 0, 0]);
+  }
+  p.box([.171, .155, .004], [0, .099, -.125], 0xc2baa1, .002);
+  p.box([.042, .018, .009], [-.042, .061, -.130], 0x51524c, .002);
+  p.box([.029, .010, .004], [-.042, .061, -.135], 0x393c3a);
+  p.add(taper([0, 0, .115, .015], [0, 0, .096, .017], .136, .006), 0xcbbf9e, [0, -.001, .031]);
+}
+
+function workMat(p: PartBuilder) {
+  const x = -.154, z = -.235;
+  p.box([.448, .005, .280], [x, .003, z], 0x79452f, .002);
+  for (let row = -12; row <= 12; row++) {
+    p.box([.432, .002, .005], [x, .006, z + row * .010], row % 2 ? 0x985936 : 0x87452e);
+  }
+  for (const side of [-1, 1]) {
+    p.box([.445, .0025, .007], [x, .0065, z + side * .132], 0xb88349);
+    p.box([.006, .0025, .264], [x + side * .216, .0065, z], 0xb88349);
+  }
+  // Three ochre lozenges run the length of the bound wool mat.
+  for (const dx of [-.128, 0, .128]) for (const scale of [1, .65]) {
+    for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+      const width = .058 * scale, depth = .093 * scale;
+      p.box([Math.hypot(width, depth), .0016, .0038], [x + dx + sx * width / 2, .0072, z + sz * depth / 2],
+        scale === 1 ? 0xc28f54 : 0xb77844, 0, [0, sx * sz * Math.atan2(depth, width), 0]);
+    }
+  }
 }
 
 /** All four assemblies use their own local geometry so the exact visible parts can tumble out. */
 export function buildWorkshopSet(
   root: THREE.Group,
-  atlas: THREE.Texture,
   resources: Resource[],
   pantsPrint: THREE.Texture,
 ) {
   const enamel = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.67 });
-  const worn = new THREE.MeshStandardMaterial({ map: atlas, vertexColors: true, roughness: 0.84 });
+  const steel = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .58, metalness: .21 });
+  const wool = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .97 });
   const glow = new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false });
-  lightWorkshopMaterial(enamel, root);
-  lightWorkshopMaterial(worn, root);
-  resources.push(enamel, worn, glow);
+  for (const material of [enamel, steel, wool]) lightWorkshopMaterial(material, root);
+  resources.push(enamel, steel, wool, glow);
   const batch = (
     parent: THREE.Group,
     name: string,
     build: Build,
-    tile?: number,
-    material: THREE.Material = tile === undefined ? enamel : worn,
+    material: THREE.Material = enamel,
   ) => {
     const p = new PartBuilder();
     build(p);
     const { geometry } = p.finish(name, 0);
-    if (tile !== undefined) swatch(geometry, tile);
     const m = new THREE.Mesh(geometry, material);
     m.name = name;
     m.raycast = () => {};
@@ -113,8 +175,10 @@ export function buildWorkshopSet(
   };
   buildWorkshopChassis(root, resources);
   buildWorkshopCircuitBoard(root, resources);
-  batch(root, "Woven work mat", (p) => p.box([0.448, 0.006, 0.28], [-0.154, 0.003, -0.235], 0xd8c6a4, 0.002), 1);
-  batch(root, "Articulated task lamp", (p) => {
+  buildWorkshopTube(root, resources);
+  batch(root, "Woven work mat", workMat, wool);
+  const lamp = group(root, "Workshop task lamp");
+  batch(lamp, "Articulated task lamp", (p) => {
     p.box([0.07, 0.085, 0.038], [0.322, 0.385, -0.459], 0x63594a, 0.006);
     p.box([0.059, 0.059, 0.092], [0.321, 0.393, -0.475], 0x6b644e, 0.007);
     pipe(
@@ -173,7 +237,7 @@ export function buildWorkshopSet(
     );
   });
   batch(
-    root,
+    lamp,
     "Warm lamp reflector",
     (p) => {
       p.add(
@@ -184,7 +248,6 @@ export function buildWorkshopSet(
       );
       p.add(new THREE.SphereGeometry(0.013, 12, 8), 0xffefc4, [0.104, 0.504, -0.266]);
     },
-    undefined,
     glow,
   );
 
@@ -224,10 +287,10 @@ export function buildWorkshopSet(
     desk,
     "Folded steel slab and drawer pedestal",
     (p) => {
-      p.box([0.408, 0.017, 0.284], [0, 0.18, 0.014], 0xe5e3cf, 0.005);
+      p.box([0.408, 0.017, 0.284], [0, 0.18, 0.014], 0xb9bdab, 0.005);
       p.box([0.4, 0.01, 0.28], [0, 0.169, 0.014], 0x879086, 0.003);
       p.box([0.296, 0.023, 0.011], [-0.025, 0.155, 0.127], 0xa6ada0, 0.002);
-      p.box([0.102, 0.158, 0.212], [0.116, 0.088, 0.011], 0xcfc8b8, 0.004);
+      p.box([0.102, 0.158, 0.212], [0.116, 0.088, 0.011], 0x75827a, 0.004);
       for (const z of [-0.087, 0.119]) {
         p.box([0.023, 0.169, 0.022], [-0.172, 0.084, z], 0xb9bdb3, 0.003);
         p.box([0.021, 0.009, 0.021], [-0.172, 0.006, z], 0x555d55, 0.003);
@@ -235,7 +298,7 @@ export function buildWorkshopSet(
       p.box([0.019, 0.024, 0.213], [-0.172, 0.044, 0.015], 0xa2a89d, 0.002);
       p.box([0.32, 0.035, 0.018], [0, 0.146, -0.09], 0x928b78);
     },
-    2,
+    steel,
   );
   batch(desk, "Drawer faces, catches and paper stack", (p) => {
     for (let i = 0; i < 2; i++) {
@@ -279,39 +342,42 @@ export function buildWorkshopSet(
   });
   casing.position.set(0.005, 0.195, -0.03);
   glass.position.copy(casing.position);
-  batch(
-    casing,
-    "Tapered ABS cabinet",
-    (p) => {
-      p.add(taper([0, 0.107, 0.111, 0.1], [0, 0.099, 0.085, 0.078], 0.149, 0.012), 0xfff0d0, [0, 0, 0.022]);
-      p.add(taper([0, 0, 0.115, 0.015], [0, 0, 0.096, 0.017], 0.136, 0.006), 0xe8d6b1, [0, -0.001, 0.031]);
-      p.box([0.198, 0.175, 0.011], [0, 0.11, 0.025], 0xb3a582, 0.011);
-    },
-    3,
-  );
-  // Photograph the age marks and silkscreen of the front fascia independently of
-  // the sides; the bowed glass and the switches project out of this surface.
-  batch(casing, "Screen fascia", (p) => p.add(new THREE.PlaneGeometry(0.208, 0.178), 0xfaf4e5, [0, 0.112, 0.031]), 4);
+  batch(casing, "Tapered ABS cabinet", miniCabinet);
+  batch(casing, "Screen fascia", (p) => {
+    const face = new THREE.Shape();
+    roundedOutline(face, -.111, .004, .222, .203, .009);
+    roundedHole(face, -.088, .045, .176, .142, .012);
+    roundedHole(face, .065, .015, .023, .012, .003);
+    for (let j = 0; j < 5; j++) roundedHole(face, -.088 + j * .009, .014, .004, .015, .0015);
+    const bezel = new THREE.ExtrudeGeometry(face, {
+      depth: .008, curveSegments: 3, bevelEnabled: true, bevelSize: .0007, bevelThickness: .0012, bevelSegments: 1,
+    });
+    p.add(bezel, 0xe3d7b6, [0, 0, .022]);
+  });
   batch(casing, "Bezel, ventilation slots and controls", (p) => {
-    p.add(taper([0, 0, 0.091, 0.075], [0, 0, 0.094, 0.078], 0.006, 0.012), 0x514d36, [0, 0.116, 0.032]);
-    p.box([0.05, 0.007, 0.003], [-0.053, 0.014, 0.025], 0x5d574e, 0.001);
-    p.box([0.014, 0.01, 0.005], [0.078, 0.014, 0.03], 0xafa78a, 0.002);
-    for (let j = 0; j < 7; j++) {
-      p.box([0.007, 0.006, 0.003], [-0.087 + j * 0.01, 0.015, 0.032], 0x817862, 0.001);
+    const gasket = new THREE.Shape();
+    roundedOutline(gasket, -.089, .044, .178, .144, .011);
+    roundedHole(gasket, -.081, .053, .162, .126, .010);
+    p.add(new THREE.ExtrudeGeometry(gasket, { depth: .006, bevelEnabled: false, curveSegments: 3 }), 0x6d6855, [0, 0, .026]);
+    p.box([.019, .008, .011], [.0765, .021, .030], 0xa99e80, .002, [-.12, 0, 0]);
+    for (const x of [-.021, -.002]) {
+      p.add(new THREE.CylinderGeometry(.006, .006, .005, 12), 0x817863, [x, .021, .033], [Math.PI / 2, 0, 0]);
+      p.box([.0015, .004, .001], [x, .023, .0356], 0xd4ceb0, 0, [0, 0, -.3]);
     }
-    for (let j = 0; j < 5; j++) {
-      p.box([0.002, 0.006, 0.058], [0.103 - j * 0.0003, 0.102 - j * 0.012, -0.024], 0x463e30, 0.001, [0, 0.16, 0]);
-      p.box([0.003, 0.002, 0.059], [0.104 - j * 0.0003, 0.098 - j * 0.012, -0.024], 0xc9b997, 0.001, [0, 0.16, 0]);
-    }
+  });
+  // The envelope narrows behind the glass and is visible through the vents.
+  batch(glass, "Miniature tube funnel and neck", (p) => {
+    p.add(taper([0, .116, .08, .059], [0, .115, .013, .012], .085, .007), 0x4a5150, [0, 0, .016]);
+    p.add(new THREE.CylinderGeometry(.012, .012, .031, 12), 0x626b64, [0, .115, -.083], [Math.PI/2, 0, 0]);
+    p.add(new THREE.CylinderGeometry(.016, .013, .013, 12), 0x956847, [0, .115, -.072], [Math.PI/2, 0, 0]);
   });
   batch(
     glass,
     "Glass envelope and indicator",
     (p) => {
       p.add(taper([0, 0, 0.085, 0.067], [0, 0, 0.079, 0.058], 0.021, 0.012), 0x192319, [0, 0.116, 0.035]);
-      p.add(new THREE.SphereGeometry(0.0036, 8, 5), 0x9ce76b, [0.05, 0.014, 0.03]);
+      p.add(new THREE.SphereGeometry(0.003, 8, 5), 0x9ce76b, [0.05, 0.021, 0.032]);
     },
-    undefined,
     glow,
   );
   // The phosphor itself follows the convex glass. Fine lines merge naturally at room distance.
@@ -353,7 +419,6 @@ export function buildWorkshopSet(
     keys,
     "Keyboard wedge",
     (p) => p.add(taper([0, 0, 0.106, 0.01], [0, 0.005, 0.099, 0.009], 0.08, 0.005), 0xc5b38f, [0, 0, 0.035]),
-    3,
   );
   batch(keys, "Sculpted keycaps", (p) => {
     for (let row = 0; row < 4; row++)

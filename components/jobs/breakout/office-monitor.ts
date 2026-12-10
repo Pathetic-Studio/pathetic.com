@@ -3,10 +3,18 @@ import { Box, Vec3, type Body, type ContactEquation } from "cannon-es";
 import { createMonitorTexture } from "../office-visuals";
 import type { OfficeDestruction, PropShard } from "./destruction";
 import { fractureGeometry } from "./fracture-geometry";
-import { cutCrtHousing } from "./crt-housing";
+import { cutCrtHousing, type CrtWall } from "./crt-housing";
 import { MonitorWorkshop, type RatSound } from "./monitor-workshop";
 import { CrtContents } from "./crt-contents";
+import { CrtCore } from "./crt-core";
 import type { Resource } from "./weapons";
+
+// Let the moulded walls open away from the tray. The heavy foot stays low
+// while the top clears the exposed workstation towards the back of the desk.
+const shellRelease: Record<CrtWall, [number, number, number]> = {
+  left: [-1.6, .15, -.25], right: [1.6, .15, -.25], top: [.35, 1.1, -1.6],
+  rear: [0, .15, -1.2], bottom: [-.70, 0, .45], stand: [.45, 0, .18],
+};
 
 export class OfficeMonitor {
   readonly body: Body;
@@ -18,6 +26,7 @@ export class OfficeMonitor {
   private poster: THREE.Texture;
   private workshop: MonitorWorkshop;
   private contents: CrtContents;
+  private core: CrtCore;
   private frontGlass?: { mesh: THREE.Mesh; parent: THREE.Object3D; shape: Box; offset: Vec3 };
 
   constructor(model: THREE.Group, mount: THREE.Group, layout: { tableY: number; monitorZ: number }, physics: OfficeDestruction, resources: Resource[], ratSound?: RatSound) {
@@ -91,7 +100,8 @@ export class OfficeMonitor {
           const offset = piece.center.clone().negate();
           const contacts = piece.walls.map(box => box.clone().translate(offset));
           resources.push(piece.geometry);
-          panels.push(physics.preparePropShard(mesh, piece.center, contacts, 6.4 / pieces.length, undefined, "casing"));
+          panels.push(physics.preparePropShard(mesh, piece.center, contacts, 6.4 / pieces.length,
+            new THREE.Vector3(...shellRelease[piece.wall]), "casing"));
         }
       }
     }
@@ -108,6 +118,7 @@ export class OfficeMonitor {
     this.workshop.root.raycast = () => false;
     mount.add(this.workshop.root);
     this.contents = new CrtContents(mount, this.workshop.root, physics, this.body, splinters, resources);
+    this.core = new CrtCore(mount, this.workshop, physics, resources);
     const wholeMonitor = [...splinters, ...panels];
     physics.onPropImpact(this.body, (point, direction, power, surface) => {
       const intact = !this.broken, pane = this.frontGlass;
@@ -123,9 +134,9 @@ export class OfficeMonitor {
         this.contents.openScreen(point, direction, power);
         physics.shatterProp(this.body, splinters, point, direction, power, { keepSource: true });
       } else {
-        this.contents.releaseMountedParts(point, direction, power);
+        this.contents.emptyLedge(point, direction, power);
         this.body.removeEventListener("collide", this.knock);
-        this.workshop.breakHousing(mount.parent);
+        this.core.uncover(this.body, point, direction, power);
         physics.shatterProp(this.body, intact ? wholeMonitor : panels, point, direction, power);
       }
       return intact;
@@ -163,6 +174,7 @@ export class OfficeMonitor {
     this.broken = false;
     this.body.removeEventListener("collide", this.knock);
     this.contents.reset();
+    this.core.reset();
     this.workshop.reset();
     const pane = this.frontGlass;
     if (pane && !pane.mesh.parent) {
@@ -175,6 +187,7 @@ export class OfficeMonitor {
 
   disposeMedia() {
     this.body.removeEventListener("collide", this.knock);
+    this.core.reset();
     this.workshop.reset();
     this.pause();
     this.video.removeEventListener("loadeddata", this.showReel);

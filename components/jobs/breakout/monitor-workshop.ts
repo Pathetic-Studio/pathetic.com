@@ -47,12 +47,7 @@ export class MonitorWorkshop {
     this.root.position.set((opening.min.x + opening.max.x) / 2, opening.min.y + 0.04, opening.min.z);
     this.root.scale.setScalar(opening.max.x - opening.min.x);
     const texture = (file: string) => loadWorkshopTexture("/images/jobs-breakout/" + file, resources);
-    buildWorkshopSet(
-      this.root,
-      texture("crt-workshop.webp"),
-      resources,
-      texture("rat-pants-screen.webp"),
-    );
+    buildWorkshopSet(this.root, resources, texture("rat-pants-screen.webp"));
     this.shadow = this.root.getObjectByName("Rat contact shadow");
     this.operator = buildWorkshopRat(
       texture("rat-coat.webp"),

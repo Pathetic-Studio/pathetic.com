@@ -21,7 +21,7 @@ console.error = (...args) => failures.push(args.join(' '));
 const start = performance.now();
 try {
   await fs.symlink(path.join(root, 'node_modules'), path.join(temporary, 'node_modules'), 'dir');
-  for (const name of ['fracture-geometry', 'wall-fracture', 'office-finish', 'destruction', 'weapon-options', 'star-beam', 'office-props', 'stereo-waves', 'copier-print-run', 'printer-pizza', 'office-equipment', 'ceiling-nest', 'crt-housing', 'crt-contents', 'workshop-rat', 'workshop-electricity', 'workshop-light', 'workshop-chassis', 'workshop-circuit-board', 'workshop-terminal', 'monitor-workshop', 'office-monitor', '../office-visuals']) {
+  for (const name of ['fracture-geometry', 'wall-fracture', 'office-finish', 'destruction', 'weapon-options', 'star-beam', 'office-props', 'stereo-waves', 'copier-print-run', 'printer-pizza', 'office-equipment', 'ceiling-nest', 'crt-housing', 'crt-contents', 'crt-core', 'workshop-tube', 'workshop-rat', 'workshop-electricity', 'workshop-light', 'workshop-chassis', 'workshop-circuit-board', 'workshop-terminal', 'monitor-workshop', 'office-monitor', '../office-visuals']) {
     const source = await fs.readFile(path.join(root, 'components/jobs/breakout', `${name}.ts`), 'utf8');
     const output = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2020 } }).outputText.replace(/from "\.\/([^"]+)"/g, 'from "./$1.mjs"');
     await fs.writeFile(path.join(temporary, `${path.basename(name)}.mjs`), output.replace('from "../office-visuals"', 'from "./office-visuals.mjs"'));
@@ -883,15 +883,43 @@ try {
     physics.hit(glass.object, glass.point, aim.ray.direction, 2, 0);
     assert.equal(impacts.hits, beforeStaleGlass);
     assert.equal(physics.debris.length, count, 'A stale hit on the ejected glass cannot demolish the shell');
+    const boardBeforeBreak = circuitBoard.matrixWorld.clone();
     physics.hit(rear.object, rear.point, aim.ray.direction, 2, 0);
+    const core = scene.getObjectByName('Exposed CRT chassis'), coreBody = core.userData.propBody;
+    assert(core.visible && coreBody.world && core.children.includes(interior), 'The original workshop stays mounted in the exposed steel tray');
+    core.updateMatrixWorld(true);
+    assert(circuitBoard.matrixWorld.elements.every((n, i) => Math.abs(n - boardBeforeBreak.elements[i]) < 1e-6),
+      'Tearing the case off a rotated monitor preserves the board at its previous pose');
+    assert(physics.canGrab(core));
+    const looseCovers = physics.debris.filter(p => /^Chassis (roof|left|right)/.test(p.mesh.name));
+    assert.equal(looseCovers.length, 3, 'The roof and vent sheets separate into their own rigid panels');
+    assert(looseCovers.every(p => p.body.shapes[0] instanceof CANNON.ConvexPolyhedron && p.body.shapes[0].vertices.length === 8));
+    assert(!physics.debris.some(p => p.mesh.name === circuitBoard.name), 'The electronics stay in the tray when the outer housing breaks');
     assert(!mount.visible && !crt.body.world && physics.debris.some(d => d.mesh.name === 'CRT casing shard'));
     assert.equal(impacts.material, 'casing', 'A hit on the monitor shell uses a hollow plastic break');
     crt.update(.11, observer, false);
-    assert(zap.visible && zap.parent.parent === scene, 'The zap remains visible in world space during cabinet disassembly');
+    assert(zap.visible && core.getObjectByName('Electrical discharge') === zap, 'The discharge follows the exposed tray while the rat leaves');
     crt.update(.46, observer, false);
     assert(!operator.visible && !zap.visible, 'The rat disappears on the discharge');
     assert.deepEqual(ratSounds.map(event => event.cue), ['reveal','teleport'], 'Each cue fires exactly once per reveal');
     assert(ratSounds.every(event => event.point.distanceTo(mount.position) < 1.3), 'The sounds originate at the actual relocated cabinet');
+    const coreHit = aim.intersectObject(core, true)[0];
+    assert(coreHit && coreHit.object.userData.propBody === coreBody, 'The hardware exposed through the glass receives the next blow');
+    const fittings = ['Chassis floor tray','Chassis rear bulkhead','Workshop task lamp','Woven work mat','CRT tube and deflection yoke','CRT power supply'];
+    const installed = fittings.map(name => {
+      const meshes = [];
+      interior.getObjectByName(name).traverse(o => { if (o.isMesh) meshes.push(o); });
+      return { name, meshes };
+    });
+    physics.hit(coreHit.object, coreHit.point, aim.ray.direction, 2, 0);
+    assert(!core.visible && !coreBody.world);
+    for (const { name, meshes } of installed) {
+      const piece = physics.debris.find(p => p.mesh.name === name);
+      assert(piece?.body.world && meshes.every(mesh => piece.mesh.children.some(child =>
+        child.geometry === mesh.geometry && child.material === mesh.material &&
+        child.matrixWorld.elements.every((v,i) => Math.abs(v - mesh.matrixWorld.elements[i]) < 1e-6))),
+        name + ' enters physics at the same pose with its mounted geometry and materials');
+    }
     const terminalParts = ['Monitor casing','Miniature keyboard','Phosphor tube','Steel work desk'];
     assert.equal(physics.debris.filter(d => terminalParts.includes(d.mesh.name)).length,4,'The desk, terminal and tube become separate grab targets');
     const boards = physics.debris.filter(piece => piece.mesh.name === circuitBoard.name);
@@ -945,12 +973,17 @@ try {
       for (let i = 0; i < positions.count; i++) shards.expandByPoint(new THREE.Vector3().fromBufferAttribute(positions, i).applyMatrix4(mesh.matrixWorld));
       assert(mesh.quaternion.angleTo(rotation) < 1e-6 && physics.canGrab(mesh));
     }
+    const core = scene.getObjectByName('Exposed CRT chassis');
+    assert(core.visible && physics.canGrab(core) && core.getObjectByName('CRT power supply'),
+      'A direct blow to the closed case also uncovers the populated tray');
     assert(shards.min.distanceTo(intact.min) < 1e-5 && shards.max.distanceTo(intact.max) < 1e-5, 'The broken screen and housing must occupy the intact silhouette at the point of impact');
     crt.play(); assert(video.paused, 'A gesture after smashing the monitor cannot restart the decoder');
     physics.hit(mount, drop, direction, 2, 0);
     assert.equal(physics.broken, 1);
     physics.reset(); equipment.reset(); crt.reset();
     assert(!crt.broken && mount.visible && crt.body.world && !physics.debris.length && video.currentTime === 0);
+    assert(!core.visible && !core.userData.propBody.world && mount.getObjectByName('Mounted CRT chassis').visible,
+      'Resetting an exposed tray restores the closed monitor');
     assert.equal(physics.world.bodies.length, fullyEquipped + 1);
   }
   crt.disposeMedia(); assert(!video.src && video.paused);

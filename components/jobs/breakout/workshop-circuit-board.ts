@@ -8,6 +8,7 @@ type Path = [number, number][];
 const towardsGlass: Point = [Math.PI / 2, 0, 0];
 const solder = 0xb3b2a3;
 const mask = 0x44634b;
+const solderSide = -.0121;
 
 // Etched tracks and silkscreen sit on the laminate. Build them as one flat
 // strip batch per ink, so adding the little legends doesn't add draw calls.
@@ -15,7 +16,9 @@ function strokes(board: PartBuilder, paths: Path[], width: number, colour: numbe
   const vertices: number[] = [];
   for (const path of paths) for (let i = 1; i < path.length; i++) {
     const [ax, ay] = path[i-1], [bx, by] = path[i];
-    const dx = bx - ax, dy = by - ay, k = width * .5 / Math.hypot(dx, dy);
+    const dx = bx - ax, dy = by - ay, length = Math.hypot(dx, dy);
+    if (length < 1e-7) continue;
+    const k = (z < 0 ? -.5 : .5) * width / length;
     const nx = -dy * k, ny = dx * k;
     vertices.push(ax-nx,ay-ny,z, bx-nx,by-ny,z, bx+nx,by+ny,z,
       ax-nx,ay-ny,z, bx+nx,by+ny,z, ax+nx,ay+ny,z);
@@ -83,6 +86,49 @@ function lead(board: PartBuilder, points: Point[], radius: number, colour: numbe
   board.add(new THREE.TubeGeometry(curve, segments, radius, 5, false), colour, [0, 0, 0]);
 }
 
+function solderJoint(board: PartBuilder, x: number, y: number, radius = .0037) {
+  const rear: Point = [-Math.PI/2, 0, 0];
+  board.add(new THREE.CircleGeometry(radius*1.42, 8), 0xbc965f, [x,y,solderSide-.00065], [Math.PI,0,0]);
+  const fillet = new THREE.LatheGeometry([
+    new THREE.Vector2(radius,0), new THREE.Vector2(radius*.77,.0013), new THREE.Vector2(radius*.34,.0028),
+  ], 7);
+  board.add(fillet, solder, [x,y,solderSide-.0007], rear);
+  board.add(new THREE.CylinderGeometry(radius*.33,radius*.33,.0026,5), 0xced1c4, [x,y,solderSide-.00455], rear);
+}
+
+function reverseCopper(board: PartBuilder) {
+  const signal: Path[] = [];
+  // Parallel signal runs leave opposing DIPs in pin-pitch order.
+  for (let i=0; i<5; i++) {
+    const start = -.203+i*.012, end = -.062+i*.012;
+    signal.push([[start,-.070],[start,-.060-i*.003],[start+.029,-.031-i*.003],
+      [end-.018,-.031-i*.003],[end,-.049-i*.003],[end,-.055]]);
+  }
+  for (let i=0; i<4; i++) {
+    const start = -.014+i*.012, end=.116+i*.012;
+    signal.push([[start,-.055],[start,-.084-i*.006],[start+.019,-.103-i*.006],
+      [end-.025,-.103-i*.006],[end,-.128-i*.006],[end,-.119]]);
+  }
+  // The small upper IC connects back to its resistor bank.
+  for (let i=0; i<4; i++) {
+    const x=-.068+i*.012, y=.042-i*.022;
+    signal.push([[-.208,y],[-.177+i*.005,y],[-.157+i*.005,y+.020],
+      [x-.014,y+.020],[x,y+.034],[x,.061]]);
+  }
+  strokes(board,signal,.0032,0x889a6d,solderSide-.00036);
+  // Wider power traces link the harness, filter caps and the leads of the toroid.
+  strokes(board,[
+    [[-.218,-.013],[-.218,-.139],[-.191,-.166],[.197,-.166],[.242,-.121],[.242,.083],[.210,.115]],
+    [[-.198,-.013],[-.198,.061],[-.181,.078],[-.125,.078],[-.110,.093],[-.110,.126]],
+    [[-.200,.126],[-.236,.126],[-.253,.143],[-.253,.163],[-.237,.179],[-.065,.179],[-.045,.159],[-.045,.136]],
+    [[-.025,.136],[-.025,.106],[-.008,.089],[.010,.089],[.019,.098],[.019,.135]],
+    [[.035,.135],[.035,.160],[.053,.178],[.212,.178],[.234,.156],[.234,.139],[.210,.115]],
+    [[.060,.077],[.060,.100],[.077,.117],[.129,.117]],
+    [[.070,.077],[.105,.077],[.121,.061],[.121,.039],[.146,.014]],
+    [[-.178,-.013],[-.178,-.043],[-.169,-.052],[-.157,-.052],[-.145,-.040],[-.145,.006],[-.130,.021],[-.089,.021],[-.068,.000],[-.068,.013]],
+  ],.007,0x9d9b6b,solderSide-.00038);
+}
+
 function chip(board: PartBuilder, x: number, y: number, pinsPerSide: number) {
   const pitch = .012, width = pinsPerSide * pitch + .008;
   board.box([width, .045, .005], [x, y, .003], 0x273931);
@@ -92,6 +138,7 @@ function chip(board: PartBuilder, x: number, y: number, pinsPerSide: number) {
     for (const side of [-1, 1]) {
       board.box([.0035, .011, .004], [pinX, y + side * .020, .006], solder);
       board.box([.006, .0065, .002], [pinX, y + side * .024, .0015], 0xb79b69);
+      solderJoint(board, pinX, y + side * .024, .0031);
     }
   }
   // Pin 1 mould mark and the manufacturer's two silkscreen strokes.
@@ -101,6 +148,7 @@ function chip(board: PartBuilder, x: number, y: number, pinsPerSide: number) {
 }
 
 function capacitor(board: PartBuilder, x: number, y: number, radius: number, height: number) {
+  for (const side of [-1, 1]) solderJoint(board, x + side * radius * .43, y, .0043);
   const at: Point = [x, y, .004 + height / 2];
   board.add(new THREE.CylinderGeometry(radius * 1.08, radius * 1.08, .004, 14), 0x262f2c, [x, y, .002], towardsGlass);
   board.add(new THREE.CylinderGeometry(radius, radius, height, 16), 0x374853, at, towardsGlass);
@@ -117,6 +165,8 @@ function resistor(board: PartBuilder, x: number, y: number, vertical: boolean) {
   const rotation: Point = [0, 0, vertical ? 0 : Math.PI / 2];
   const at = (offset: number, z: number): Point => [x + (vertical ? 0 : offset), y + (vertical ? offset : 0), z];
   for (const sign of [-1, 1]) {
+    const [px,py] = at(sign * .024, 0);
+    solderJoint(board, px, py);
     board.add(new THREE.CylinderGeometry(.003, .0038, .002, 7), solder, at(sign * .024, .0016), towardsGlass);
     lead(board, [at(sign * .024, .0019), at(sign * .022, .008), at(sign * .012, .009)], .00125, solder, 4);
   }
@@ -133,6 +183,8 @@ export function buildWorkshopCircuitBoard(root: THREE.Group, resources: Resource
     [.291, .188], [.278, .201], [-.280, .201], [-.300, .181]];
   board.plate(outline, .011, -.0115, 0x846d44);
   board.plate(outline, .0011, -.0011, mask);
+  board.plate(outline, .0006, solderSide, 0x486b56);
+  reverseCopper(board);
   for (const x of [-.279, .269]) for (const y of [-.148, .172]) {
     board.add(new THREE.CylinderGeometry(.010, .010, .029, 6), 0xa38959, [x, y, -.025], towardsGlass);
     board.add(new THREE.CylinderGeometry(.013, .013, .0015, 14), 0xc1a673, [x, y, .0009], towardsGlass);
@@ -160,16 +212,24 @@ export function buildWorkshopCircuitBoard(root: THREE.Group, resources: Resource
     winding.push([coil[0] + (radius + .013 * Math.cos(wrap)) * Math.cos(angle),
       coil[1] + (radius + .013 * Math.cos(wrap)) * Math.sin(angle), coil[2] + .013 * Math.sin(wrap)]);
   }
-  lead(board, winding, .0023, 0xbf7850, winding.length);
+  const copperWire = 0xbf7850;
+  lead(board, winding, .0023, copperWire, winding.length);
+  for (const side of [-1,1]) {
+    const x = coil[0] + side*.045;
+    lead(board, [[coil[0]+side*.036,coil[1],.014],[x,coil[1],.008],[x,coil[1],.001]], .002, copperWire, 4);
+    solderJoint(board,x,coil[1],.0048);
+  }
 
   // Vertical fins project from a common extrusion bolted to the output stage.
   board.box([.111, .070, .010], [.170, .114, .008], 0x575e59);
   for (let i = 0; i < 7; i++)
     board.box([.004, .068, .035], [.122 + i * .016, .114, .030], 0x9b9f94);
+  for (const x of [.129,.210]) solderJoint(board,x,.115,.0065);
 
   board.box([.067, .032, .020], [-.197, -.013, .012], 0xb7aa86);
   for (const [i, colour] of [0x9b4d39, 0x383b36, 0xb7a37a].entries()) {
     const x = -.218 + i * .020;
+    solderJoint(board,x,-.013,.0046);
     board.box([.012, .013, .002], [x, -.013, .0225], 0x615c49);
     lead(board, [[x, -.013, .024], [x - .013, -.025, .033], [-.241 + i * .004, -.044, .032],
       [-.265 + i * .005, -.029, .026], [-.284 + i * .003, .069, .016]], .0026, colour);

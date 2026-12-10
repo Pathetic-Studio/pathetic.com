@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { PartBuilder } from "./office-equipment";
 import { lightWorkshopMaterial } from "./workshop-light";
 import type { Resource } from "./weapons";
@@ -9,6 +10,33 @@ const frontZ = -.012, rearZ = -.538;
 const frontHalf = .491, rearHalf = .34;
 const frontTop = .768, rearTop = .635;
 const zinc = 0x827e76, folded = 0x655e54, bright = 0x9c9789, unlit = 0x313330;
+
+type Section = [left: number, right: number, bottom: number, top: number, z: number];
+type ChassisHull = { vertices: THREE.Vector3[]; faces: number[][] };
+
+/** Each end of the sheet is wound counterclockwise as seen from the CRT glass. */
+function sheetHull(front: Section, back: Section): ChassisHull {
+  const ring = ([left, right, bottom, top, z]: Section) => [
+    new THREE.Vector3(left, bottom, z), new THREE.Vector3(right, bottom, z),
+    new THREE.Vector3(right, top, z), new THREE.Vector3(left, top, z),
+  ];
+  return {
+    vertices: [...ring(front), ...ring(back)],
+    faces: [[0,1,2,3], [7,6,5,4], [1,0,4,5], [2,1,5,6], [3,2,6,7], [0,3,7,4]],
+  };
+}
+
+function ventHull(side: number) {
+  const section = (half: number, top: number, z: number): Section => [
+    side*half - .030, side*half + .030, -.012, top, z,
+  ];
+  return sheetHull(section(frontHalf, frontTop, frontZ), section(rearHalf, rearTop, rearZ));
+}
+
+/** Eight panel-local vertices and six outward-wound faces. */
+export function getChassisHull(panel: THREE.Object3D): ChassisHull | undefined {
+  return panel.userData.chassisHull;
+}
 
 function drawWire(p: PartBuilder, points: Point[], radius: number, color: number) {
   const curve = new THREE.CatmullRomCurve3(points.map(point => new THREE.Vector3(...point)));
@@ -99,20 +127,18 @@ function floorFastener(p: PartBuilder, x: number, z: number, rotation: number) {
   p.box([.015,.0012,.0026], [x,.0047,z], unlit, 0, [0,rotation,0]);
 }
 
-/** Folded sheets, perforations and fasteners share one opaque draw and acquire
- * real parallax and lamp highlights as the whole monitor moves. */
-export function buildWorkshopChassis(root: THREE.Group, resources: Resource[]) {
-  const p = new PartBuilder();
+function floorTray(p: PartBuilder) {
   p.add(tray(false), 0x787970, [0,0,0]);
-  p.add(tray(true), 0x68675e, [0,0,0]);
-  p.box([2*rearHalf, rearTop + .016, .012], [0, rearTop/2 - .004, rearZ - .006], 0x67675e);
   p.box([.975, .015, .017], [0, -.002, -.017], bright);
   p.box([.672, .025, .029], [0, .01, rearZ + .013], folded);
-  for (const side of [-1, 1]) cheek(p,side);
   for (const side of [-1, 1]) {
     floorFastener(p, side*.416, -.077, side*.23);
     floorFastener(p, side*.330, -.417, side*.92);
   }
+}
+
+function rearBulkhead(p: PartBuilder) {
+  p.box([2*rearHalf, rearTop + .016, .012], [0, rearTop/2 - .004, rearZ - .006], 0x67675e);
   // The small access cover sits below the circuit carrier, proud of the dark
   // seam on the rear bulkhead. Its two folds are visible behind the workbench.
   p.plate([[-.226,.048],[-.211,.032],[.216,.032],[.229,.046],[.229,.154],[-.226,.154]], .006, rearZ+.001, unlit);
@@ -122,7 +148,10 @@ export function buildWorkshopChassis(root: THREE.Group, resources: Resource[]) {
   }
   p.box([.166,.008,.009], [.071,.064,rearZ+.014], folded, 0, [.45,0,0]);
   p.box([.166,.007,.008], [.071,.088,rearZ+.014], bright, 0, [.45,0,0]);
+}
 
+function roofPanel(p: PartBuilder) {
+  p.add(tray(true), 0x68675e, [0,0,0]);
   // Shallow hat channels stiffen the top. A rolled hem is visible at the entry.
   const roofSlope = Math.atan((frontTop-rearTop)/(frontZ-rearZ));
   for (const x of [-.262, -.087, .087, .262]) {
@@ -130,7 +159,10 @@ export function buildWorkshopChassis(root: THREE.Group, resources: Resource[]) {
     p.box([.042,.005,.526], [x,.691,-.277], 0xaaa18b, 0, [-roofSlope,0,0]);
   }
   p.box([.968,.015,.019], [0,.758,-.026], folded);
+}
 
+function leftVentPanel(p: PartBuilder) {
+  cheek(p, -1);
   // A paired insulated harness passes under real saddle clips, then dives into
   // the rear board. Keep it above the rodent's outline and behind the lamp.
   const loom: Point[] = [
@@ -145,12 +177,18 @@ export function buildWorkshopChassis(root: THREE.Group, resources: Resource[]) {
     p.box([.043,.007,.018], [x-.005,y+.021,z], bright);
     p.box([.006,.024,.018], [x+.013,y+.012,z], folded);
   }
+}
 
-  const { geometry } = p.finish("Pressed steel CRT chassis",0);
+export function buildWorkshopChassis(root: THREE.Group, resources: Resource[]) {
   const material = new THREE.MeshStandardMaterial({vertexColors:true, roughness:.56, metalness:.23});
   material.onBeforeCompile = shader => {
+    // Every sheet uses the same stamped coordinates, even after its body tumbles.
+    shader.vertexShader = "varying vec3 vSheetP;\n" + shader.vertexShader.replace(
+      "#include <begin_vertex>", "#include <begin_vertex>\nvSheetP=position;",
+    );
     shader.fragmentShader = shader.fragmentShader
       .replace("#include <common>", `#include <common>
+        varying vec3 vSheetP;
         float zincHash(vec2 p) {
           vec3 q=fract(p.xyx*.1031); q+=dot(q,q.yzx+33.33);
           return fract((q.x+q.y)*q.z);
@@ -161,25 +199,59 @@ export function buildWorkshopChassis(root: THREE.Group, resources: Resource[]) {
                      mix(zincHash(cell+vec2(0,1)),zincHash(cell+vec2(1,1)),f.x),f.y);
         }`)
       .replace("#include <color_fragment>", `#include <color_fragment>
-        vec2 st=vBenchP.xy+vec2(.81,.64)*vBenchP.z;
+        vec2 st=vSheetP.xy+vec2(.81,.64)*vSheetP.z;
         float patina=zincNoise(st*25.);
         vec2 fine=st*410.;
         float tooth=(zincHash(floor(fine))-.5)*(1.-smoothstep(.35,1.4,length(fwidth(fine))));
-        float depth=clamp((vBenchP.z+.012)/-.526,0.,1.);
-        float sideGap=mix(.491,.34,depth)-abs(vBenchP.x);
-        float topGap=mix(.768,.635,depth)-vBenchP.y;
-        vec3 gaps=vec3(sideGap,min(vBenchP.y+.002,topGap),vBenchP.z+.538);
+        float depth=clamp((vSheetP.z+.012)/-.526,0.,1.);
+        float sideGap=mix(.491,.34,depth)-abs(vSheetP.x);
+        float topGap=mix(.768,.635,depth)-vSheetP.y;
+        vec3 gaps=vec3(sideGap,min(vSheetP.y+.002,topGap),vSheetP.z+.538);
         vec3 nearSheet=1.-smoothstep(vec3(0.),vec3(.088,.072,.080),gaps);
         float crease=max(nearSheet.x*nearSheet.y,max(nearSheet.x*nearSheet.z,nearSheet.y*nearSheet.z));
-        diffuseColor.rgb*=(.79+.30*patina+.15*tooth)*(1.-.57*crease);
+        float contact=workshopLit*(1.-smoothstep(.012,.075,distance(vBenchP,vSheetP)));
+        diffuseColor.rgb*=(.79+.30*patina+.15*tooth)*(1.-.57*crease*contact);
         diffuseColor.gb*=1.-.10*smoothstep(.58,.90,patina);
       `);
   };
   material.customProgramCacheKey = () => "crt-stamped-steel";
   lightWorkshopMaterial(material, root);
-  const chassis = new THREE.Mesh(geometry, material);
+
+  // One draw covers the closed assembly. Damage can expose each sheet in
+  // place or release its geometry and collider as a rigid body.
+  const chassis = new THREE.Group();
   chassis.name = "Pressed steel CRT chassis";
-  chassis.raycast = () => {};
-  root.add(chassis);
-  resources.push(geometry, material);
+  chassis.visible = false;
+  const sheet = (name: string, build: (p: PartBuilder) => void, hull: ChassisHull) => {
+    const builder = new PartBuilder();
+    build(builder);
+    const { geometry } = builder.finish(name, 0);
+    const mesh = new THREE.Mesh(geometry, material);
+    mesh.name = name;
+    mesh.userData.chassisHull = hull;
+    mesh.raycast = () => {};
+    chassis.add(mesh);
+    resources.push(geometry);
+    return geometry;
+  };
+  const mountedGeometry = mergeGeometries([
+    sheet("Chassis floor tray", floorTray, sheetHull(
+      [-frontHalf, frontHalf, -.011, .005, frontZ], [-rearHalf, rearHalf, -.011, .022, rearZ],
+    )),
+    sheet("Chassis roof panel", roofPanel, sheetHull(
+      [-frontHalf, frontHalf, frontTop-.014, frontTop+.009, frontZ],
+      [-rearHalf, rearHalf, rearTop-.014, rearTop+.009, rearZ],
+    )),
+    sheet("Chassis left vent panel", leftVentPanel, ventHull(-1)),
+    sheet("Chassis right vent panel", p => cheek(p, 1), ventHull(1)),
+    sheet("Chassis rear bulkhead", rearBulkhead, sheetHull(
+      [-rearHalf, rearHalf, -.012, rearTop+.004, rearZ+.014],
+      [-rearHalf, rearHalf, -.012, rearTop+.004, rearZ-.012],
+    )),
+  ])!;
+  const mounted = new THREE.Mesh(mountedGeometry, material);
+  mounted.name = "Mounted CRT chassis";
+  mounted.raycast = () => {};
+  root.add(chassis, mounted);
+  resources.push(mountedGeometry, material);
 }
