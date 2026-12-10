@@ -26,7 +26,8 @@ const JOB_LAYOUTS = [
   { value: "overhead", label: "Top-down" },
 ] as const satisfies readonly { value: JobLayout; label: string }[];
 
-const weaponOptions = WEAPONS.map(tool => ({ value: tool.id, label: tool.name }));
+const weaponImage = (id: WeaponId) => `/images/jobs-breakout/tools/${id}.webp`;
+const weaponOptions = WEAPONS.map(tool => ({ value: tool.id, label: tool.name, image: weaponImage(tool.id) }));
 
 export default function JobsBreakout({ jobs, radioSource, presentation, initialLocation }: {
   jobs: JobsSceneJob[]; radioSource: string; presentation: "noticeboard" | "stars"; initialLocation: BoardLocation;
@@ -186,6 +187,16 @@ export default function JobsBreakout({ jobs, radioSource, presentation, initialL
   useEffect(() => {
     setOpenMenu(null);
   }, [overlayOpen, phase, drawerMode]);
+  useEffect(() => {
+    if (process.env.NODE_ENV !== "development" || !drawerMode || phase !== "office") return;
+    const devTools = document.querySelector("nextjs-portal")?.shadowRoot;
+    if (!devTools) return;
+    // Keep the local dev badge usable beside the drawer without moving the site's controls.
+    const style = document.createElement("style");
+    style.textContent = '#devtools-indicator[style*="bottom:"][style*="left:"] { margin-left: 52px; }';
+    devTools.append(style);
+    return () => style.remove();
+  }, [drawerMode, phase]);
   const changeMenu = useCallback((name: BreakoutMenuName, open: boolean) => {
     setOpenMenu(current => open ? name : current === name ? null : current);
   }, []);
@@ -252,6 +263,7 @@ export default function JobsBreakout({ jobs, radioSource, presentation, initialL
         ) : (
           <>
             {drawerMode && phase === "office" && <BreakoutChoiceMenu name="Weapons"
+              triggerImage={weaponImage(weapon ?? "hammer")}
               options={weaponOptions.filter(tool => (tool.value !== "latte" || !latteSpent) && (tool.value !== "pizza" || pizzaAvailable) && (tool.value !== "star" || starAvailable))}
               value={weapon} disabled={controlsDisabled} open={openMenu === "Weapons"} onOpenChange={changeMenu}
               onSelect={id => { engine.current?.resumeSceneMedia(true); engine.current?.equip(id); }} />}

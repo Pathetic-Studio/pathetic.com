@@ -655,7 +655,10 @@ export class BreakoutEngine {
     const ratio = Math.min(devicePixelRatio, compact ? 1.5 : 1.75, Math.sqrt((compact ? 1_400_000 : 3_000_000) / (width * height)));
     if (this.renderer.getPixelRatio() !== ratio) this.renderer.setPixelRatio(ratio);
     this.camera.aspect = width / height; this.camera.updateProjectionMatrix(); this.renderer.setSize(width, height, false);
-    this.board?.resize(width, height, 60, touch);
+    if (this.board) {
+      const bottomInset = this.drawerMode ? parseFloat(getComputedStyle(this.host).scrollPaddingBottom) || 0 : 0;
+      this.board.resize(width, height, 60, touch, bottomInset);
+    }
     if (this.phase === "escaping" && this.escapeToBoard && this.board && this.escapePath) {
       this.board.cameraPosition(this.escapePath.points[this.escapePath.points.length - 1]);
       this.escapePath.updateArcLengths();
@@ -1250,7 +1253,7 @@ export class BreakoutEngine {
   }
 
   private pickupAt(hit?: THREE.Intersection) {
-    if (this.drawerMode || !hit || hit.distance >= 8) return;
+    if (!hit || hit.distance >= 8) return;
     const id = hit.object.userData.weapon as WeaponId | undefined;
     if (id && id !== this.weapon) return WEAPONS.find(tool => tool.id === id);
   }
@@ -1649,7 +1652,7 @@ export class BreakoutEngine {
   }
 
   private emit() {
-    let prompt = this.weapon ? "Break the walls. Find what’s outside." : this.drawerMode ? "Open Weapons to choose a tool" : "Pick a tool from the desk";
+    let prompt = this.weapon ? "Break the walls. Find what’s outside." : this.drawerMode ? "Tap a tool or open the weapon drawer" : "Pick a tool from the desk";
     if (this.phase === "office") {
       const hit = this.pointerInside && !this.officeGrab && !this.autoDemolition ? this.pickOfficeItem() : undefined;
       const tool = this.pickupAt(hit);

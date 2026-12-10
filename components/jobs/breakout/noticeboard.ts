@@ -131,6 +131,7 @@ export class FieldNoticeboard {
   private birdInFront = false;
   private point = new THREE.Vector3();
   private height = 1;
+  private bottomInset = 0;
   private aspect = 1;
   private aperture = 1;
   private depth = 1;
@@ -183,10 +184,11 @@ export class FieldNoticeboard {
     this.root.updateMatrixWorld(true);
   }
 
-  resize(width: number, height: number, fov: number, touch = false) {
+  resize(width: number, height: number, fov: number, touch = false, bottomInset = 0) {
     this.filterMotion?.progress(1);
     const first = this.height === 1;
     this.height = height; this.aspect = width / height;
+    this.bottomInset = bottomInset;
     // Phones keep the upright board when turned sideways. Portrait windows
     // and tablets use it too, including nearly square split-screen views.
     const vertical = height >= width || width < 768 || (touch && height < 600);
@@ -202,7 +204,15 @@ export class FieldNoticeboard {
     this.hitBounds.min.set(-this.corkWidth / 2 - .1, -this.corkHeight / 2 - .1, -.18).add(this.center);
     this.hitBounds.max.set(this.corkWidth / 2 + .1, this.corkHeight / 2 + .55, .22).add(this.center);
     if (changed || first) this.arrange();
-    else this.framePostings();
+    else {
+      const range = this.limits.y, pan = this.pan.y, target = this.target.y;
+      this.framePostings();
+      if (vertical && range > 0) {
+        // Keep the same place when mobile browser chrome changes the visible height.
+        this.pan.y = pan / range * this.limits.y;
+        this.target.y = target / range * this.limits.y;
+      }
+    }
     this.syncReader();
   }
 
@@ -357,21 +367,23 @@ export class FieldNoticeboard {
     this.framePostings();
     this.pan.set(0, 0); this.target.set(0, 0);
     if (this.filtered.length) this.centerJob(this.filtered[0], true);
-    if (this.vertical) this.pan.y = this.target.y = -this.limits.y;
+    if (this.showPortraitSign) this.pan.y = this.target.y = -this.limits.y;
   }
+
+  // The full marquee and board fit together while the prints stay legible.
+  private get overview() { return this.filtered.length <= 3 || this.fieldScale >= .5; }
+  private get showPortraitSign() { return this.vertical && this.filtered.length > 1 && this.overview; }
 
   private framePostings() {
     const wide = !this.vertical && this.height * this.aspect >= 760 && this.aspect >= 1.1;
-    // Keep the board in view while prints can occupy at least half their designed size.
-    const overview = this.filtered.length <= 3 || this.fieldScale >= .5;
-    const showPortraitSign = this.vertical && this.filtered.length > 1 && overview;
     const postingWidth = wide ? Math.min(this.extents.x, 3.85 * this.fieldScale) / .92 : this.largest.x / .83;
-    const viewingWidth = showPortraitSign ? Math.max(postingWidth, this.corkWidth - .10) : postingWidth;
+    const viewingWidth = this.showPortraitSign ? Math.max(postingWidth, this.corkWidth - .10) : postingWidth;
     this.readHeight = Math.max(this.largest.y / .72, viewingWidth / this.aspect, 1.3 * this.fieldScale);
     this.readingY = 0;
-    if (wide && overview) {
+    if (wide && this.overview) {
       // Frame the complete marquee below the navigation, including its roof.
-      const safeTop = Math.min(.22, 86 / this.height), safeBottom = Math.min(.13, 44 / this.height);
+      const safeTop = Math.min(.22, 86 / this.height);
+      const safeBottom = Math.max(Math.min(.13, 44 / this.height), this.bottomInset / this.height);
       this.readHeight = Math.max((this.corkWidth + .4) / (this.aspect * .92), 2.65 / (1 - safeTop - safeBottom));
       this.readingY = 1.56 - (.5 - safeTop) * this.readHeight;
     }
@@ -381,10 +393,12 @@ export class FieldNoticeboard {
     const endMargin = Math.max(extra, Math.min(92, this.height * .18) * this.readHeight / this.height);
     const limit = (content: number, view: number, margin: number) => content > view ? (content - view) / 2 + margin : 0;
     this.limits.set(limit(this.extents.x, this.readHeight * this.aspect, extra), limit(this.extents.y, this.readHeight, endMargin));
-    if (showPortraitSign) {
-      // Pan from the sign below the nav to the last posting above the controls.
+    if (this.vertical && this.filtered.length) {
       const top = this.corkHeight / 2 + .57 - this.readHeight / 2 + endMargin;
-      const bottom = -this.extents.y / 2 + this.readHeight / 2 - endMargin;
+      // The timber ledge sits .12 below the cork and projects .115 towards the camera.
+      const railViewHeight = (this.depth + POSTING_Z - .115) * this.aperture;
+      const bottomMargin = Math.max(endMargin / this.readHeight, this.bottomInset / this.height);
+      const bottom = -this.corkHeight / 2 - .12 + railViewHeight * (.5 - bottomMargin);
       this.readingY = (top + bottom) / 2;
       this.limits.y = Math.max(0, (top - bottom) / 2);
     }

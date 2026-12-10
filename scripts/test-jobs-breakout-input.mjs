@@ -101,6 +101,7 @@ const deskTools = ['pistol', 'hammer', 'phone', 'latte', 'bat'];
 for (const pointerType of ['mouse', 'touch']) {
   const { state, leftClick } = setup({ officePicking: true });
   state.phase = 'office';
+  state.drawerMode = pointerType === 'touch';
   state.equipment.isRadio = () => false;
   state.pickup = { active: false };
   const object = new THREE.Object3D();
@@ -128,8 +129,11 @@ for (const pointerType of ['mouse', 'touch']) {
   state.drawerMode = true;
   hit.distance = 2;
   leftClick({ pointerType });
-  assert.equal(state.weapon, 'phone', 'Aiming at another desk tool in drawer mode keeps the selected one');
-  assert.equal(uses, 2);
+  assert.equal(state.weapon, 'latte', 'A direct tap swaps the held tool even when the drawer is available');
+  state.weapon = null;
+  leftClick({ pointerType });
+  assert.equal(state.weapon, 'latte', 'An empty hand can pick up the tool directly too');
+  assert.equal(uses, 1, 'Picking up or swapping a tool must not also activate it');
 }
 
 // Ordinary desktop clicks generate pointerdown followed by mousedown. They

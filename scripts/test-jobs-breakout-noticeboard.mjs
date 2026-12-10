@@ -262,7 +262,11 @@ try {
     }
     board.setFilter("Production"); board.update(1, 1, true);
     assert.deepEqual(visible().map(([job]) => job.key), [jobs[0].key]);
-    board.panPixels(5000, 5000, true); assert.equal(board.pan.length(), 0, "One opening stays framed");
+    board.cameraPosition(camera.position); camera.updateMatrixWorld();
+    const single = board.papers.get(jobs[0]).getWorldPosition(new THREE.Vector3()).project(camera);
+    assert(Math.abs(single.y) < .5, "A single filtered role opens in view");
+    board.panPixels(5000, 5000, true);
+    if (!vertical) assert.equal(board.pan.length(), 0, "A single role stays framed on a wide board");
     board.setFilter("Absent"); assert.equal(visible().length, 0);
     board.setFilter("Design", { source: "partner", query: "  DESiGn  " });
     assert.deepEqual(visible().map(([job]) => job.key), [jobs[2].key]);
@@ -285,6 +289,19 @@ try {
   const empty = new FieldNoticeboard([], () => 0, -21, -10.5, resources);
   empty.resize(390, 844, 60); empty.panPixels(10000, 10000, true); empty.update(1, .016, true);
   assert.equal(empty.pan.length(), 0, "An empty board has no pan");
+  const mobile = new FieldNoticeboard(BREAKOUT_JOBS, () => 0, -21, -10.5, resources);
+  for (const [w, h, inset] of [[390, 750, 72], [320, 568, 72], [430, 844, 106], [844, 390, 92], [768, 1024, 92]]) {
+    mobile.resize(w, h, 60, true, inset);
+    camera.aspect = w / h; camera.fov = 60; camera.updateProjectionMatrix();
+    for (const team of [null, "Production"]) {
+      mobile.setFilter(team); mobile.panPixels(0, 90000, true);
+      mobile.cameraPosition(camera.position); camera.updateMatrixWorld();
+      const rail = mobile.center.clone().add(new THREE.Vector3(0, -mobile.corkHeight / 2 - .1175, .115)).project(camera);
+      assert((1 + rail.y) * h / 2 >= inset - 1, `The lower timber rail clears the controls and safe area at ${w}×${h}`);
+    }
+    mobile.resize(w, h - 60, 60, true, inset);
+    assert.equal(mobile.pan.y, mobile.limits.y, "The bottom stays in reach when the browser toolbar expands");
+  }
   const compact = new FieldNoticeboard([...jobs.slice(0, 3), producer], () => 0, -21, -10.5, resources);
   compact.resize(1440, 900, 60);
   camera.fov = 60; camera.aspect = 1440 / 900; camera.updateProjectionMatrix();
