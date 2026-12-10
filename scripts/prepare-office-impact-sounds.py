@@ -5,6 +5,7 @@ The small CC0 source downloads are cached outside the project. Nothing is fetche
 import array
 import hashlib
 import math
+import random
 import subprocess
 import sys
 import tempfile
@@ -20,6 +21,10 @@ GAP = .06
 
 # name, upstream source, SHA-256
 SOURCES = {
+    "arc.mp3": ("https://cdn.freesound.org/previews/367/367456_6750383-hq.mp3",
+                "3cb2d2d48db42f1b5fb579cf2a81077edc9a9dabf03b10029375cc5a1a94e813"),
+    "flash.mp3": ("https://cdn.freesound.org/previews/367/367451_6750383-hq.mp3",
+                  "987635b267df3c275a9ac55cdbad0d8d2592764828a351d04f8a404f9f6a2475"),
     "breaking.zip": ("https://opengameart.org/sites/default/files/sfx_breaking_and_falling.zip",
                      "e6ee04d91c5f4d30cfda1260d2c9d1faf96fda36319287215fbd07bcb1a80451"),
     "paper.zip": ("https://opengameart.org/sites/default/files/RPGsounds_Kenney.zip",
@@ -34,6 +39,26 @@ SOURCES = {
                     "d4c3155ee4adc221668c59849704498d2ceb1140520a9bb8ac6949b832e7fdb5"),
     "tear.mp3": ("https://cdn.freesound.org/previews/343/343098_6114721-hq.mp3",
                  "61a0a4451a5434b01e849713eaa6c06f7bc881479885ca92fc5b29a9058cf11c"),
+    "bonks.mp3": ("https://cdn.freesound.org/previews/851/851249_13695398-hq.mp3",
+                  "6e8f5be74c4877a50e4ac7e5f68fee80b1a040bb97e79c4b8a1e603f691a147a"),
+    "wings.mp3": ("https://cdn.freesound.org/previews/611/611106_1629501-hq.mp3",
+                  "bc9472a915106bbfcd15f6e977bfc3fac1fa770639e23a20559f1ed43bb5b7b0"),
+    "coo.mp3": ("https://cdn.freesound.org/previews/649/649390_1629501-hq.mp3",
+                "8df78072e788a125b98392081f72db84785e762aad621aaa46193c9e7a9bceed"),
+    "desk.mp3": ("https://cdn.freesound.org/previews/443/443289_5025395-hq.mp3",
+                 "ecf6800003413788122555a84b649ba80544cac75a93a5caa4e0fb5f056bbbc4"),
+    "cushion.mp3": ("https://cdn.freesound.org/previews/593/593948_723858-hq.mp3",
+                    "52bd5aeca8084a47d90102b8dfcff09bc2a5451cc045532272122c2c09ad03f4"),
+    "splinter.mp3": ("https://cdn.freesound.org/previews/400/400645_706234-hq.mp3",
+                     "dfd30c5b5513e24fe2c2a059cabcef525695d5ca26f37174802a0b9320f76900"),
+    "rodent.mp3": ("https://cdn.freesound.org/previews/727/727114_15781963-hq.mp3",
+                   "db10383e2a84c1018c5ee89a42ab5b2b562e5fc54a517dff5c1cacc994851ad4"),
+    "slap.mp3": ("https://cdn.freesound.org/previews/570/570787_9111351-hq.mp3",
+                 "fa9b50b984506bdeb54012421070933bde8c96e2c9596ad48bbdc143274521e6"),
+    "splat.mp3": ("https://cdn.freesound.org/previews/495/495118_2723982-hq.mp3",
+                  "626d0a6691406d7a3ccab18db7fb54beaefd2e3b0969975757a99a61182d510f"),
+    "tomato.mp3": ("https://cdn.freesound.org/previews/271/271666_5158123-hq.mp3",
+                   "8feb83dfab5fd71c7002fb8c7777a7e4c80d1e6b2b96a99ffc52e32a173101db"),
 }
 
 # Each row is one independent take. A layer can be delayed, mixed more quietly, or pitched.
@@ -53,11 +78,11 @@ TAKES = {
         ]),
     },
     "wood": {
-        "knock": (.42, [[L("wood_hit_01")], [L("wood_hit_02")], [L("wood_hit_03")]]),
+        "knock": (.42, [[L("desk", start=start, length=.40)] for start in (7.39, 14.42, 17.45)]),
         "fracture": (.82, [
-            [L("wood_hit_03", .6, pitch=.85), L("wood_breaking_03", 1, .008), L("wood_falling_01", .43, .130)],
-            [L("wood_breaking_01", 1), L("wood_hit_02", .56, pitch=.77), L("wood_breaking_04", .53, .09)],
-            [L("wood_breaking_02"), L("wood_falling_02", .56, .08), L("wood_breaking_03", .34, .19)],
+            [L("desk", start=14.42, length=.35), L("splinter", .85, .018, .97, 69.99, .67)],
+            [L("desk", start=5.11, length=.32), L("splinter", .91, .025, 1.02, 72.12, .68)],
+            [L("desk", start=8.46, length=.34), L("splinter", .88, .020, .94, 57.93, .69)],
         ]),
     },
     "glass": {
@@ -96,6 +121,26 @@ TAKES = {
             [L("tear", pitch=.88, start=.26, length=.46), L("bookFlip2", .41, .095, 1.13)],
         ]),
     },
+    "casing": {
+        # Short knocks taken from different parts of a hollow injection-moulded bin.
+        "knock": (.40, [[L("bonks", pitch=pitch, start=start, length=.33)]
+                        for start, pitch in ((3.40, .92), (4.23, .86), (5.12, 1.02))]),
+        "fracture": (.63, [
+            [L("bonks", start=3.40, length=.34, pitch=.94), L("snap", .70, .024), L("bonks", .30, .16, 1.21, 1.1, .24)],
+            [L("bonks", start=4.25, length=.34, pitch=.84), L("snaps", .64, .038, 1.14, 1.75, .32), L("snap", .22, .22, 1.31)],
+            [L("bonks", start=5.13, length=.38), L("snaps", .68, .015, 1.02, 6.6, .40), L("bonks", .26, .18, 1.17, 3.4, .27)],
+        ]),
+    },
+    "partition": {
+        # A padded core takes most of the blow. The rail rattles briefly as the frame opens.
+        "knock": (.40, [[L("cushion", start=start, length=.30, pitch=.94, lowpass=3700),
+                         L("desk", .20, .01, .85, 8.46, .30, 1150)] for start in (1.35, 3.69, 6.99)]),
+        "fracture": (.76, [
+            [L("cushion", start=1.35, length=.32), L("tear", .56, .035, .77, .20, .37, 2900), L("metal_falling_02", .18, .12, .89, length=.40, lowpass=3200)],
+            [L("cushion", start=3.69, length=.34), L("tear", .49, .022, .89, .27, .42, 3100), L("metal_falling_05", .21, .11, .89, length=.42, lowpass=3500)],
+            [L("cushion", start=6.99, length=.30), L("tear", .60, .027, .79, .32, .35, 2850), L("metal_falling_01", .18, .15, .84, length=.40, lowpass=3200)],
+        ]),
+    },
 }
 
 
@@ -128,7 +173,8 @@ def bake(cache):
 
     @lru_cache(maxsize=None)
     def decode(name, pitch, lowpass):
-        filters = f"highpass=f=38,lowpass=f={lowpass},asetrate={round(RATE * pitch)},aresample={RATE}"
+        highpass = 1450 if name == "rodent" else 38
+        filters = f"highpass=f={highpass},lowpass=f={lowpass},asetrate={round(RATE * pitch)},aresample={RATE}"
         result = subprocess.run(["ffmpeg", "-v", "error", "-i", "pipe:0", "-af",
                                  f"aresample={RATE},{filters}", "-ac", "1", "-f", "f32le", "pipe:1"],
                                 input=samples[name], stdout=subprocess.PIPE, check=True)
@@ -167,11 +213,113 @@ def bake(cache):
             manifest.append(f"    {kind}: {{ offsets: [{', '.join(offsets)}], duration: {duration} }},")
         manifest.append("  },")
     manifest.append("} as const;")
+    # The squeak follows the initial glass transient. The teleport starts with a
+    # fast rising whine, then the arc sputters out. Both use the existing mixer.
+    def discharge(duration):
+        rng = random.Random(1284)
+        pcm = array.array("f")
+        phase = 0.
+        crackles = (.102, .123, .168, .211, .266, .338)
+        for i in range(round(duration * RATE)):
+            t = i / RATE
+            charge = min(1., t / .102)
+            frequency = 350 * (5.8 ** charge) * math.exp(-9 * max(0., t - .109))
+            phase += math.tau * frequency / RATE
+            tone = math.sin(phase) + .28 * math.sin(phase * 2)
+            whine = .22 * charge ** 1.8 * math.exp(-18 * max(0., t - .102)) * tone
+            sparks = sum(math.exp(-128 * (t - at)) for at in crackles if t >= at)
+            arc = sparks * (.58 * rng.uniform(-1, 1) + .20 * math.sin(phase * .5))
+            pcm.append(math.tanh(1.55 * (whine + arc)) * min(1., (duration - t) / .045))
+        return pcm
+
+    manifest.append("\nexport const CRT_RAT_CUES = {")
+    for kind, sample in (
+        ("reveal", render([L("rodent", delay=.12, start=4.49, length=.78, lowpass=9200)], .90)),
+        ("teleport", discharge(.46)),
+    ):
+        manifest.append(f"  {kind}: {{ offsets: [{len(bank) / RATE:.3f}], duration: {len(sample) / RATE:.2f} }},")
+        bank.extend(sample)
+        bank.extend([0.] * round(RATE * GAP))
+    manifest.append("} as const;")
     filename = ROOT / "public/audio/office-impacts.m4a"
+    manifest.append("\nexport const PIZZA_CUES = {")
+    for kind, duration, takes in (
+        ("pepperoni", .19, [
+            [L("splat", pitch=1.46, start=.07, length=.18), L("tomato", .22, .014, 1.40, .084, .12)],
+            [L("slap", pitch=1.40, start=.55, length=.18), L("splat", .37, .006, 1.49, .09, .12)],
+            [L("splat", pitch=1.61, start=.074, length=.21), L("tomato", .29, .011, 1.31, .12, .13)],
+        ]),
+        ("slice", .44, [
+            [L("slap", 1, 0, .88, .55, .36, 5700), L("splat", .60, .013, .78, .07, .29), L("tomato", .47, .040, .88, .061, .32)],
+            [L("splat", 1, 0, .76, .07, .36, 5850), L("slap", .75, .014, .83, .55, .24), L("tomato", .39, .041, .94, .068, .32)],
+            [L("slap", 1, 0, .81, .55, .33, 5500), L("tomato", .60, .020, .88, .042, .33), L("splat", .49, .012, .83, .08, .28)],
+        ]),
+    ):
+        offsets = []
+        for layers in takes:
+            offsets.append(f"{len(bank) / RATE:.3f}")
+            bank.extend(render(layers, duration))
+            bank.extend([0.] * round(RATE * GAP))
+        manifest.append(f"  {kind}: {{ offsets: [{', '.join(offsets)}], duration: {duration} }},")
+    manifest.append("} as const;")
+    # The lab flash strikes once. Under it, two passes from a recorded Jacob's
+    # ladder swell and hiss out of phase, over a low transformer and short arcing spits.
+    beam_length, ignition = 4.4, .24
+    manifest.append(f"\nexport const STAR_BEAM_CUE = {{ offset: {len(bank) / RATE:.3f}, ignition: {ignition}, duration: {beam_length} }} as const;")
+    slow = decode("arc", .78, 7800)[round(3.3 * RATE):]
+    bright = decode("arc", 1.24, 10500)[round(5.4 * RATE):]
+    flash = render([L("flash", start=.045, length=.16, lowpass=9700)], .16)
+    loop = array.array("f")
+    sparks = random.Random(367456)
+    next_spark = 0
+    ring_phase = ring_hz = ring_level = hiss = 0.
+    for i in range(round(beam_length * RATE)):
+        t = i / RATE
+        if i >= next_spark:
+            next_spark = i + round(RATE * sparks.uniform(.029, .139))
+            ring_hz = sparks.uniform(1100, 2700)
+            ring_level = sparks.uniform(.15, .38)
+            ring_phase = 0.
+        ring_phase += math.tau * ring_hz / RATE
+        ring_hz *= .99965
+        ring_level *= .9962
+        hiss += .59 * (sparks.uniform(-1, 1) - hiss)
+        spit = ring_level * (.59 * math.sin(ring_phase) + .95 * hiss)
+        phase = math.tau * 83 * t + .36 * math.sin(math.tau * 3.7 * t)
+        transformer = .10 * math.tanh(2.8 * math.sin(phase)) + .057 * math.sin(phase * 2)
+        current = 3.65 * slow[i] + 2.35 * bright[i] + transformer + spit
+        strike = flash[i] if i < len(flash) else 0.
+        loop.append(.91 * math.tanh(current * 1.32 + .96 * strike))
+    # Land precisely on the source just before the sustain loop starts. The
+    # overlapping segment contains no ignition transient, even after AAC decoding.
+    overlap = round(.058 * RATE)
+    entry = round(ignition * RATE)
+    for i in range(overlap):
+        mix = .5 - .5 * math.cos(math.pi * i / (overlap - 1))
+        loop[-overlap + i] = (1 - mix) * loop[-overlap + i] + mix * loop[entry - overlap + i]
+    bank.extend(loop)
+    bank.extend(loop[entry:entry + round(.025 * RATE)])
+    bank.extend([0.] * round(RATE * GAP))
     subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "f32le", "-ar", str(RATE), "-ac", "1",
                     "-i", "pipe:0", "-c:a", "aac", "-b:a", "104k", "-movflags", "+faststart", str(filename)],
                    input=bank.tobytes(), check=True)
     (ROOT / "components/jobs/breakout/office-material-cues.ts").write_text("\n".join(manifest) + "\n")
+
+    # Two complete calls from the same pigeon, with a little feather noise as it passes.
+    bird = array.array("f")
+    for duration, layers in (
+        (1.55, [L("coo", delay=.12, start=0, length=1.00, lowpass=5300),
+                L("wings", .13, start=.04, length=1.50, lowpass=6400)]),
+        (1.55, [L("coo", delay=.18, start=2.93, length=1.20, lowpass=5300),
+                L("wings", .11, pitch=.95, start=.16, length=1.42, lowpass=5900)]),
+        (.41, [L("bookPlace2", pitch=.88, lowpass=2300), L("cloth4", .64, .009, 1.20), L("wings", .22, .050, 1.08, .44, .21)]),
+        (.41, [L("bookClose", pitch=.89, lowpass=2600), L("clothBelt", .60, .014, 1.12), L("wings", .28, .043, 1.08, .63, .23)]),
+    ):
+        bird.extend(render(layers, duration))
+        bird.extend([0.] * round(RATE * GAP))
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "f32le", "-ar", str(RATE), "-ac", "1",
+                    "-i", "pipe:0", "-ar", "32000", "-c:a", "aac", "-b:a", "80k", "-movflags", "+faststart",
+                    str(ROOT / "public/audio/breakout-pigeon.m4a")], input=bird.tobytes(), check=True)
 
 
 if __name__ == "__main__":

@@ -2,21 +2,20 @@ import * as THREE from "three";
 import { Box, Vec3, type Body } from "cannon-es";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
+import { CopierPrintRun } from "./copier-print-run";
 import type { OfficeDestruction } from "./destruction";
 import { createStereoWaves, SPEAKER_X, SPEAKER_Y } from "./stereo-waves";
 import type { Resource } from "./weapons";
 
 type XYZ = [number, number, number];
 type AtlasRect = readonly [number, number, number, number];
-type PartShape = "paper" | "hollow";
-const SHEET_GROUP = 2;
+type PartShape = "hollow";
 type Piece = {
   name: string;
   geometry: THREE.BufferGeometry;
   center: THREE.Vector3;
   half: THREE.Vector3;
   mass: number;
-  paper: boolean;
   volumes?: THREE.Box3[];
   children?: Piece[];
   body?: Body;
@@ -30,7 +29,7 @@ type Machine = {
 };
 
 /** Bake the details into one draw per intact object. Loose parts enter the physics world on impact. */
-class PartBuilder {
+export class PartBuilder {
   private surfaces: THREE.BufferGeometry[] = [];
   constructor(private readonly printed = false) {}
   add(geometry: THREE.BufferGeometry, color: number, at: XYZ, rotation: XYZ = [0, 0, 0], label?: AtlasRect) {
@@ -73,7 +72,7 @@ class PartBuilder {
   }
   finish(name: string, mass: number, shape?: PartShape): Piece {
     const geometry = mergeGeometries(this.surfaces)!;
-    const piece = makePiece(name, geometry, mass, shape === "paper");
+    const piece = makePiece(name, geometry, mass);
     if (shape === "hollow") {
       piece.volumes = this.surfaces.filter(surface => !surface.userData.decal).map(surface => {
         surface.computeBoundingBox();
@@ -84,12 +83,12 @@ class PartBuilder {
     return piece;
   }
 }
-function makePiece(name: string, geometry: THREE.BufferGeometry, mass: number, paper = false): Piece {
+function makePiece(name: string, geometry: THREE.BufferGeometry, mass: number): Piece {
   geometry.computeBoundingBox();
   const center = geometry.boundingBox!.getCenter(new THREE.Vector3());
   const half = geometry.boundingBox!.getSize(new THREE.Vector3()).multiplyScalar(.5)
     .max(new THREE.Vector3(.01, .007, .01));
-  return { name, mass, paper, geometry, center, half };
+  return { name, mass, geometry, center, half };
 }
 function assembly(name: string, children: Piece[]): Piece {
   const geometry = mergeGeometries(children.map(p => p.geometry))!;
@@ -130,6 +129,10 @@ function copier() {
     const bottom = upper ? .441 : .179, top = upper ? .698 : .433;
     return molded(upper ? "Upper paper drawer" : "Lower paper drawer", upper ? 1.2 : 1.6, p => {
       p.box([.755, .026, .51], [0, bottom + .028, .063], edge);
+      for (const side of [-1, 1]) {
+        p.box([.018, .086, .49], [side * .366, bottom + .067, .063], graphite);
+        p.box([.022, .012, .47], [side * .38, bottom + .048, .063], 0xb2b4ad);
+      }
       // The shallow U is cut into the face: a finger can actually reach under the overhanging lip.
       const face = new THREE.Shape();
       face.moveTo(-.4, bottom); face.lineTo(.4, bottom); face.lineTo(.4, top); face.lineTo(.158, top);
@@ -151,16 +154,32 @@ function copier() {
           p.box([.067, .046, .083], [x, .092, z - .015], 0x575c56, .007);
         }
       }),
-      ...[-1, 1].map(side => molded(side < 0 ? "Copier left panel" : "Copier vented panel", 1.3, p => {
-        // The scanner is cantilevered above a delivery bay in a swept-back side casting.
-        const cheek = new THREE.Shape(); // profile in Z/Y
-        cheek.moveTo(-.328, .168); cheek.lineTo(.357, .168); cheek.lineTo(.357, .728);
-        cheek.quadraticCurveTo(.357, .758, .287, .766);
-        cheek.bezierCurveTo(.15, .778, -.071, .789, -.093, .875);
-        cheek.lineTo(-.112, 1.035); cheek.lineTo(-.328, 1.035); cheek.closePath();
-        p.add(moldedProfile(cheek, .052, .008), resin, [side * .424 + .018, 0, 0], [0, -Math.PI / 2, 0]);
-        p.decal(copierMarks.vents, .34, .168, [side * .451, .594, -.062], [0, side * Math.PI / 2, 0]);
-      })),
+      ...[-1, 1].map(side => {
+        const name = side < 0 ? "Copier left panel" : "Copier vented panel";
+        // Both castings share this tear. It exposes a stepped plastic fracture
+        // and the retention tabs on their backs when a side takes a direct hit.
+        const seam = [[-.328,.46],[-.19,.432],[-.151,.457],[-.104,.398],[-.07,.409],[.073,.349],[.104,.368],[.214,.315],[.357,.30]];
+        return assembly(name, [false, true].map(upper => molded(name + (upper ? " upper shell" : " lower shell"), upper ? .79 : .51, p => {
+          const cheek = new THREE.Shape();
+          cheek.moveTo(...seam[0] as [number, number]);
+          for (const [z,y] of seam.slice(1)) cheek.lineTo(z,y);
+          if (upper) {
+            cheek.lineTo(.357,.728); cheek.quadraticCurveTo(.357,.758,.287,.766);
+            cheek.bezierCurveTo(.15,.778,-.071,.789,-.093,.875);
+            cheek.lineTo(-.112,1.035); cheek.lineTo(-.328,1.035);
+          } else {
+            cheek.lineTo(.357,.168); cheek.lineTo(-.328,.168);
+          }
+          cheek.closePath();
+          p.add(moldedProfile(cheek, .046, .002), resin, [side * .424 + .018, 0, 0], [0,-Math.PI/2,0]);
+          const inside = side*.390;
+          for (const z of [-.235,.22]) {
+            p.box([.020,.035,.052], [inside, upper ? .57 : .25, z], edge, .003);
+            p.box([.012,.064,.012], [inside, upper ? .61 : .28, z], light);
+          }
+          if (upper) p.decal(copierMarks.vents, .34, .168, [side < 0 ? -.450 : .445,.594,-.062], [0,side*Math.PI/2,0]);
+        })));
+      }),
       molded("Copier rear panel", 1.4, p => {
         p.box([.81, .856, .054], [0, .598, -.314], edge, .011);
         p.box([.77, .209, .076], [0, .892, -.233], graphite, .01);
@@ -168,6 +187,23 @@ function copier() {
       }),
     ]),
     drawer(false), drawer(true),
+    molded("Paper feed shaft", .19, p => {
+      p.disc(.012, .72, [0, .862, -.151], 0xa8a49a, [0, 0, Math.PI / 2]);
+      for (const x of [-.24, -.10, .10, .24]) {
+        p.disc(.033, .052, [x,.862,-.151], rubber, [0,0,Math.PI/2]);
+        p.disc(.025, .044, [x,.807,-.151], graphite, [0,0,Math.PI/2]);
+      }
+      p.disc(.042, .025, [.341,.862,-.151], 0xd5cbb8, [0,0,Math.PI/2]);
+    }),
+    molded("Fuser heater and drive", .71, p => {
+      p.box([.50,.066,.103], [-.027,.947,-.178], graphite,.008);
+      p.disc(.027,.45, [-.041,.934,-.113], 0xb8794d, [0,0,Math.PI/2]);
+      p.box([.082,.089,.104], [.265,.944,-.175], edge,.009);
+      for (const [x,y,r] of [[.244,.948,.026],[.276,.928,.018],[.286,.966,.014]]) {
+        p.disc(r,.014,[x,y,-.113],0xd7c99e,front);
+        p.disc(r*.33,.015,[x,y,-.112],0x747677,front);
+      }
+    }),
     molded("Toner cartridge", .54, p => {
       p.box([.62, .077, .119], [0, .731, -.108], graphite, .015);
       p.disc(.039, .55, [0, .745, -.035], 0x637e73, [0, 0, Math.PI / 2]);
@@ -180,10 +216,15 @@ function copier() {
         p.box([.791, .008, .55], [-.038, 1.119, -.035], graphite, .008);
         p.decal(copierMarks.badge, .15, .035, [-.319, 1.068, .3703]);
       }),
-      molded("Scanner glass", .62, p => {
-        p.box([.753, .006, .526], [-.039, 1.126, -.035], 0x698c88, .003);
-        p.box([.701, .002, .008], [-.04, 1.1303, -.272], 0xa3b7af);
-      }),
+      assembly("Scanner glass", [
+        [[-.415,-.298],[-.11,-.298],[-.05,-.08],[-.16,.08],[-.415,.228]],
+        [[-.11,-.298],[.338,-.298],[.338,-.12],[-.05,-.08]],
+        [[-.05,-.08],[.338,-.12],[.338,.228],[.08,.228],[-.16,.08]],
+        [[-.415,.228],[-.16,.08],[.08,.228]],
+      ].map((corners, i) => molded("Platen glass shard " + (i + 1), .15, p => {
+        const shape = new THREE.Shape(corners.map(([x, z]) => new THREE.Vector2(x, -z)));
+        p.add(new THREE.ExtrudeGeometry(shape, { depth: .006, bevelEnabled: false }), 0x698c88, [0, 1.122, 0], [-Math.PI / 2, 0, 0]);
+      }))),
       molded("Copier keypad", .37, p => {
         const tilt = -.99, normalY = -Math.sin(tilt), normalZ = Math.cos(tilt);
         p.box([.445, .178, .059], [.209, 1.076, .383], edge, .018, [tilt, 0, 0]);
@@ -227,16 +268,6 @@ function copier() {
       p.box([.55, .013, .105], [-.031, .794, .348], 0x565c57, .005, [-.08, 0, 0]);
     }),
   ];
-  for (let i = 0; i < 8; i++) {
-    pieces.push(molded("Printed sheet " + (i + 1), .035, p => {
-      const z = .188 + i * .004, y = .805 + i * .0017;
-      p.box([.312, .0012, .259], [-.042 + i * .0018, y, z], i % 2 ? 0xefeee5 : 0xe7e6df, 0, [-.08, 0, i * .001]);
-      for (let line = 0; line < 3; line++) {
-        const row = z + .069 - line * .014;
-        p.box([.11 - line * .012, .0003, .002], [-.08, y + .001 + (row - z) * .08, row], 0x9ca29a, 0, [-.08, 0, 0]);
-      }
-    }, "paper"));
-  }
   return pieces;
 }
 
@@ -418,6 +449,8 @@ function swivelChair(tableY: number) {
 
 export class OfficeEquipment {
   private printer: Machine;
+  private printRun: CopierPrintRun;
+  private releasingParts = new Map<Body, number>();
   private stereo: Machine;
   private waves: ReturnType<typeof createStereoWaves>;
   private chair: Machine;
@@ -427,7 +460,8 @@ export class OfficeEquipment {
     private physics: OfficeDestruction,
     private resources: Resource[],
     tableY: number,
-    private onRadioBreak: () => void,
+    private onRadioBreak: (position: THREE.Vector3, rotation: THREE.Quaternion, velocity: THREE.Vector3) => void,
+    private onPizzaReveal?: (position: THREE.Vector3, rotation: THREE.Quaternion, velocity: THREE.Vector3) => void,
   ) {
     resources.push(this.material);
     const plastic = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .48 });
@@ -437,7 +471,8 @@ export class OfficeEquipment {
       plastic.map = markings; resources.push(markings);
     }
     resources.push(plastic);
-    this.printer = this.install("Office copier", copier(), [1.31, 0, -1.04], .095, true, undefined, plastic);
+    this.printer = this.install("Office copier", copier(), [1.09, 0, -1.04], .095, true, undefined, plastic);
+    this.printRun = new CopierPrintRun(this.printer.mesh, this.printer.center, scene, physics, resources);
     const pieces = radio();
     const contact = part("Stereo contact", 1, p => {
       p.box([.649,.317,.20], [0,.167,.013], 0);
@@ -480,8 +515,11 @@ export class OfficeEquipment {
     });
     physics.onPropImpact(body, (point, direction, power) => {
       this.stereo.broken = true; this.waves.visible = false;
-      this.onRadioBreak();
+      const outlet = mesh.localToWorld(new THREE.Vector3(0, .08, .26));
+      const eject = new THREE.Vector3(-.48, .35, 1.25).applyQuaternion(mesh.quaternion);
+      eject.x += body.velocity.x; eject.y += body.velocity.y + .85; eject.z += body.velocity.z;
       physics.shatterProp(body, shards, point, direction, power);
+      this.onRadioBreak(outlet, mesh.quaternion, eject);
     });
     this.chair = this.install("Office swivel chair", swivelChair(tableY), [-.08, .002, -.99], -2.18, false);
   }
@@ -500,7 +538,7 @@ export class OfficeEquipment {
       .copy(center)
       .applyQuaternion(mesh.quaternion)
       .add(new THREE.Vector3(...base));
-    const boxes = contactBoxes?.map(box => box.clone().translate(center.clone().negate())) ?? pieces.filter(p => !p.paper).map(p => new THREE.Box3().setFromCenterAndSize(
+    const boxes = contactBoxes?.map(box => box.clone().translate(center.clone().negate())) ?? pieces.map(p => new THREE.Box3().setFromCenterAndSize(
       p.center.clone().sub(center), p.half.clone().multiplyScalar(2),
     ));
     const fragments = [...pieces];
@@ -519,9 +557,45 @@ export class OfficeEquipment {
     const machine = { mesh, body, center, fragments, broken: false };
     if (breakable) this.physics.onPropImpact(body, (point, direction, power) => {
       machine.broken = true;
-      this.releasePieces(body, center, pieces, point, direction, power, material);
+      const rotation = mesh.quaternion.clone();
+      const forward = new THREE.Vector3(0, 0, 1).applyQuaternion(rotation);
+      const inherited = new THREE.Vector3(body.velocity.x, body.velocity.y, body.velocity.z);
+      this.printRun.release(forward, inherited);
+      // It slides out of the open service side, into the strip of free carpet
+      // next to the copier. The drawer fronts and print tray fall forward.
+      const delivery = mesh.localToWorld(new THREE.Vector3(.565, .625, .275).sub(center));
+      const slide = new THREE.Vector3(.79, .06, -.20).applyQuaternion(rotation).add(inherited);
+      this.onPizzaReveal?.(delivery, rotation, slide);
+      const localHit = mesh.worldToLocal(point.clone()).add(center);
+      let struck: string | undefined;
+      if (power >= 2) {
+        if (localHit.y > 1.15) struck = "Copier document feeder";
+        else if (localHit.y >= 1) struck = "Scanner deck and controls";
+        else if (Math.abs(localHit.x) > .385 || localHit.z < -.28 || localHit.z > .20) struck = "Copier cabinet";
+      }
+      const directSide = Math.abs(localHit.x) > .32 ? (localHit.x < 0 ? "Copier left panel" : "Copier vented panel") : undefined;
+      const detached = pieces.flatMap(p => {
+        // The uprights carry the scanner. Once an outside strike has pried
+        // a major assembly free they unclip as well; an empty cabinet shell
+        // mustn't keep the unsupported lid hovering at its original height.
+        const losesSupports = struck && (p.name === "Copier cabinet" || p.name === "Copier document feeder");
+        if ((!losesSupports && p.name !== struck) || !p.children) return [p];
+        return p.children.flatMap(child => child.name === directSide && child.children ? child.children : [child]);
+      });
+      this.releasePieces(body, center, detached, point, direction, power, material);
     });
     return machine;
+  }
+  updatePrinter(dt: number) {
+    if (!this.printer.broken) this.printRun.update(dt);
+    for (const [body, left] of this.releasingParts) {
+      if (left > dt) this.releasingParts.set(body, left - dt);
+      else {
+        body.collisionFilterGroup = 1;
+        body.collisionFilterMask = -1;
+        this.releasingParts.delete(body);
+      }
+    }
   }
   isRadio(object: THREE.Object3D) {
     return !this.stereo.broken && object === this.stereo.mesh;
@@ -544,27 +618,21 @@ export class OfficeEquipment {
     const rotation = new THREE.Quaternion(quaternion.x, quaternion.y, quaternion.z, quaternion.w);
     const inherited = new THREE.Vector3(velocity.x, velocity.y, velocity.z);
     const angular = new THREE.Vector3(angularVelocity.x, angularVelocity.y, angularVelocity.z);
-    const forward = new THREE.Vector3(0, 0, 1).applyQuaternion(rotation);
-    const across = new THREE.Vector3(1, 0, 0).applyQuaternion(rotation);
+
     const force = THREE.MathUtils.clamp(power, .65, 3);
     this.physics.setPropEnabled(body, false);
-    let sheet = 0;
     for (const [index, p] of pieces.entries()) {
       if (!p.body) {
         const piece = new THREE.Mesh(p.geometry, material);
         piece.name = p.name;
-        piece.castShadow = !p.paper;
+        piece.castShadow = true;
         piece.receiveShadow = true;
         this.scene.add(piece);
         const local = p.center.clone().negate();
         const boxes = p.volumes?.map(box => box.clone().translate(local));
-        const sound = p.paper ? "paper" : p.name === "Scanner glass" ? "glass" : p.name === "Copier wheelbase" ? "metal" : "plastic";
+        const glass = p.name === "Scanner glass" || p.name.startsWith("Platen glass shard");
+        const sound = glass ? "glass" : p.name === "Copier wheelbase" || p.name === "Paper feed shaft" ? "metal" : "plastic";
         p.body = this.physics.addProp(piece, p.half, p.mass, boxes, sound);
-        if (p.paper) {
-          // Overlapping sheets flutter out of the tray without kicking one another.
-          p.body.collisionFilterGroup = SHEET_GROUP;
-          p.body.collisionFilterMask = ~SHEET_GROUP;
-        }
         if (p.children) {
           const parent = p.body, children = p.children;
           this.physics.onPropImpact(parent, (point, strike, strength) => {
@@ -576,23 +644,57 @@ export class OfficeEquipment {
       const world = origin.clone().add(offset);
       const kick = force / ((1 + world.distanceTo(hit)) * (1 + Math.sqrt(p.mass)));
       const drift = inherited.clone().add(new THREE.Vector3().crossVectors(angular, offset));
-      drift.addScaledVector(direction, .62 * kick);
-      drift.addScaledVector(world.clone().sub(hit).normalize(), 1.15 * kick);
-      if (p.paper) {
-        drift.addScaledVector(forward, 1.45 + .16 * (sheet % 3));
-        drift.addScaledVector(across, Math.sin(sheet * 2.4) * 1.55);
-        drift.y = Math.max(.5, drift.y) + 1.75 + (sheet++ % 4) * .28;
+      const drawer = p.name.endsWith("paper drawer");
+      const feeder = p.name === "Copier document feeder" || p.name === "Scanner lid";
+      const panel = p.name.includes("left panel") || p.name.includes("vented panel");
+      const deck = p.name === "Scanner deck and controls" || p.name === "Scanner bed";
+      const wheelbase = p.name === "Copier wheelbase";
+      const localImpulse = new THREE.Vector3(), spin = new THREE.Vector3();
+      if (wheelbase) {
+        // Its low centre of mass and casters keep it on the carpet.
+        drift.addScaledVector(direction, .10 * kick);
+      } else if (panel) {
+        const side = p.name.includes("left") ? -1 : 1;
+        localImpulse.set(side*(.32 + .32*kick), .14*kick, -.56*kick);
+        spin.set(.24,-side*.3,-side*(1.8+kick));
+      } else if (drawer || p.name === "Toner cartridge") {
+        localImpulse.set(drawer ? -.17 : -.32, .06*kick, (p.name === "Upper paper drawer" ? 1.3 : .7) + .23*kick);
+        spin.set(drawer ? .12 : 1.6, drawer ? -.28 : .48, .1);
+      } else if (feeder || deck) {
+        // Rotation about a released rear hinge carries the scanner/lid clear
+        // of the cabinet before gravity brings the unsupported corner down.
+        localImpulse.set(feeder ? -1.44 : -.80, .58*kick, feeder ? .69 : -.27);
+        spin.set(feeder ? -2.3 : .62, .51, feeder ? 2.3 : 2.2);
+      } else if (p.name === "Feeder cover" || p.name === "Feeder paper guide" || p.name === "Copier keypad") {
+        const cover = p.name === "Feeder cover";
+        localImpulse.set(cover ? -1.7 : .41, .58*kick, cover ? .30 : 1.15);
+        spin.set(cover ? .77 : 2.23, -.63, cover ? 3.38 : -2.80);
       } else {
-        drift.y += .42 * kick;
+        drift.addScaledVector(direction, .55*kick);
+        drift.addScaledVector(world.clone().sub(hit).normalize(), .74*kick);
+        localImpulse.set(0,.15*kick,p.name === "Copier output tray" ? .46 : 0);
+        spin.set(Math.cos(index)*1.5,Math.sin(index*1.7),Math.cos(index*2.1)).multiplyScalar(kick);
       }
+      drift.add(localImpulse.applyQuaternion(rotation));
       this.physics.releaseProp(p.body, world, rotation, 1, drift);
-      const spin = p.paper ? 3.1 : 1.8 * kick;
-      p.body.angularVelocity.set(angular.x + Math.cos(index) * spin,
-        angular.y + Math.sin(index * 1.7) * spin, angular.z + Math.cos(index * 2.1) * spin);
+      // The molded tabs, scanner hinges and drawer runners start interlocked.
+      // Let siblings clear their mating surfaces before resolving their mutual
+      // contacts. They collide with the floor, desk and player props throughout.
+      p.body.collisionFilterGroup = 4;
+      p.body.collisionFilterMask = ~4;
+      this.releasingParts.set(p.body, .18);
+      spin.applyQuaternion(rotation).add(angular);
+      p.body.angularVelocity.set(spin.x, spin.y, spin.z);
     }
   }
   reset() {
     this.waves.visible = false;
+    for (const body of this.releasingParts.keys()) {
+      body.collisionFilterGroup = 1;
+      body.collisionFilterMask = -1;
+    }
+    this.releasingParts.clear();
+    this.printRun.reset();
     for (const machine of [this.printer, this.stereo]) {
       machine.broken = false;
       this.physics.setPropEnabled(machine.body, true);
@@ -602,6 +704,7 @@ export class OfficeEquipment {
   snapshot(project: (v: THREE.Vector3) => unknown) {
     return [this.printer, this.stereo, this.chair].map((m) => ({
       name: m.mesh.name,
+      ...(m === this.printer && { printedSheets: this.printRun.printedCount }),
       screen: project(m.mesh.position),
       broken: m.broken,
       ...(m === this.stereo && { waves: this.waves.visible }),

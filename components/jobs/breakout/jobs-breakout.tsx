@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { useContactModal, useNewsletterModal } from "@/components/contact/contact-modal-context";
 import DevFpsCounter from "@/components/dev-fps-counter";
 import { Button } from "@/components/ui/button";
@@ -15,6 +15,8 @@ import { NoticeboardFilters } from "./noticeboard-filters";
 import { allPostings, filterPostings, postingType, type PostingFilters } from "./noticeboard-postings";
 import { boardLocationUrl, boardPathSlug, readBoardLocation, STOP_AT_FIELD_BEFORE_BOARD, type BoardLocation } from "./noticeboard-location";
 import type { StickerPaper } from "./sticker-paper";
+import { RoomInstructions } from "./room-instructions";
+import { WEAPONS, type WeaponId } from "./weapon-options";
 import styles from "./jobs-breakout.module.css";
 import { cancelMatrixOffice } from "@/lib/matrix-office-passage";
 
@@ -23,6 +25,8 @@ const JOB_LAYOUTS = [
   { value: "grid", label: "Grid" },
   { value: "overhead", label: "Top-down" },
 ] as const satisfies readonly { value: JobLayout; label: string }[];
+
+const weaponOptions = WEAPONS.map(tool => ({ value: tool.id, label: tool.name }));
 
 export default function JobsBreakout({ jobs, radioSource, presentation, initialLocation }: {
   jobs: JobsSceneJob[]; radioSource: string; presentation: "noticeboard" | "stars"; initialLocation: BoardLocation;
@@ -36,6 +40,10 @@ export default function JobsBreakout({ jobs, radioSource, presentation, initialL
   const [returningToBoard, setReturningToBoard] = useState(false);
   const backRequested = useRef(false);
   const [destroyed, setDestroyed] = useState(0);
+  const [weapon, setWeapon] = useState<WeaponId | null>(null);
+  const [pizzaAvailable, setPizzaAvailable] = useState(false);
+  const [starAvailable, setStarAvailable] = useState(false);
+  const [drawerMode, setDrawerMode] = useState(false), [latteSpent, setLatteSpent] = useState(false);
   const [jobLayout, setJobLayout] = useState<JobLayout>("free");
   const [filters, setFilters] = useState<PostingFilters>(initialLocation.filters);
   const [boardStage, setBoardStage] = useState<BoardStage>("field");
@@ -119,6 +127,7 @@ export default function JobsBreakout({ jobs, radioSource, presentation, initialL
           update: next => {
             if (cancelled) return;
             setPhase(next.phase); setDestroyed(next.destroyed); setBoardStage(next.boardStage);
+            setWeapon(next.weapon); setDrawerMode(next.drawerMode); setLatteSpent(next.latteSpent); setPizzaAvailable(next.pizzaAvailable); setStarAvailable(next.starAvailable);
             if (!loaded || !noticeboard || next.phase === "ready" || next.phase === "escaping") return;
             const reading = next.boardStage === "approaching" || next.boardStage === "reading";
             const view = next.phase === "office" ? "office" : reading ? "board" : "jobs";
@@ -175,8 +184,8 @@ export default function JobsBreakout({ jobs, radioSource, presentation, initialL
     returningToField.current = boardStage === "leaving";
   }, [boardStage, phase]);
   useEffect(() => {
-    if (overlayOpen || phase !== "landscape") setOpenMenu(null);
-  }, [overlayOpen, phase]);
+    setOpenMenu(null);
+  }, [overlayOpen, phase, drawerMode]);
   const changeMenu = useCallback((name: BreakoutMenuName, open: boolean) => {
     setOpenMenu(current => open ? name : current === name ? null : current);
   }, []);
@@ -208,6 +217,7 @@ export default function JobsBreakout({ jobs, radioSource, presentation, initialL
           {!noticeboard && jobs.map((item, i) => <button key={item.key} hidden data-job-index={i} className={officeStyles.jobLabel} aria-expanded={job?.key === item.key} onClick={() => engine.current?.openJob(item)}>{item.title}</button>)}
         </div>
       </div>
+      {ready && !failed && phase === "office" && !overlayOpen && <RoomInstructions onDismiss={() => engine.current?.resumeSceneMedia(true)} />}
       <div
         className={styles.controls}
         role="group"
@@ -241,12 +251,16 @@ export default function JobsBreakout({ jobs, radioSource, presentation, initialL
           </>
         ) : (
           <>
+            {drawerMode && phase === "office" && <BreakoutChoiceMenu name="Weapons"
+              options={weaponOptions.filter(tool => (tool.value !== "latte" || !latteSpent) && (tool.value !== "pizza" || pizzaAvailable) && (tool.value !== "star" || starAvailable))}
+              value={weapon} disabled={controlsDisabled} open={openMenu === "Weapons"} onOpenChange={changeMenu}
+              onSelect={id => { engine.current?.resumeSceneMedia(true); engine.current?.equip(id); }} />}
             <div className={styles.meter} role="progressbar" aria-label="Destruction" aria-valuemin={0}
-              aria-valuemax={100} aria-valuenow={progress}>
+              aria-valuemax={100} aria-valuenow={progress} style={{ "--destruction": progress / 100 } as CSSProperties}>
               <span className={styles.meterValue}>{progress}%</span>
               <span className={styles.meterLabel}>Destruction</span>
               <span className={styles.meterTrack}>
-                <span className={styles.meterFill} style={{ transform: `scaleY(${progress / 100})` }} />
+                <span className={styles.meterFill} />
               </span>
             </div>
             <Button type="button" variant="outline" className={styles.actionButton} disabled={autoDestructDisabled}

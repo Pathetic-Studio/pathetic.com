@@ -13,11 +13,13 @@ const compileBody = get('compileScene').initializer.body.getText(ast);
 const disposeBody = ts.transpileModule(`function dispose() ${get('dispose').body.getText(ast)}`, { compilerOptions: { target: ts.ScriptTarget.ES2020 } }).outputText;
 const compile = new Function('scene', 'camera', 'target', compileBody);
 const dispose = new Function('cancelAnimationFrame', 'document', `${disposeBody}; return dispose.call(this);`);
+const stopFiring = new Function(get('stopFiring').initializer.body.getText(ast));
 const tick = () => new Promise(resolve => setImmediate(resolve));
 const calls = [], pending = [];
 const shared = { dispose: () => calls.push('material') };
 const state = {
-  impactAudio: { dispose: () => calls.push('effects off') },
+  impactAudio: { dispose: () => calls.push('effects off'), starBeam: active => calls.push(active ? 'beam on' : 'beam off') },
+  shooting: true, stopFiring, starBeam: { active: true, stop() { this.active = false; } },
   pauseRadio: () => calls.push('radio off'),
   disposed: false, shaderWarmups: new Set(), raf: 1,
   cleanup: [() => calls.push('listeners')], resizeObserver: { disconnect: () => calls.push('resize') },
@@ -32,6 +34,7 @@ const state = {
 const first = compile.call(state, {}, {}), second = compile.call(state, {}, {});
 dispose.call(state, () => calls.push('raf'), { pointerLockElement: null });
 assert(calls.includes('radio off'));
+assert(!state.shooting && !state.starBeam.active && calls.indexOf('beam off') === 0, 'Leaving while holding the star must stop both the visible and audible discharge before teardown');
 assert(calls.includes('effects off'), 'The audio graph must stop immediately even while GPU cleanup is deferred');
 assert(calls.includes('canvas') && calls.includes('listeners'), 'Leaving the page must stop drawing/input immediately');
 assert(!('breakoutSnapshot' in state.host));

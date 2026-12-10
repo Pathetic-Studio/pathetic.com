@@ -10,7 +10,7 @@ const source = await fs.readFile(path.join(root, 'components/jobs/breakout/engin
 const ast = ts.createSourceFile('engine.ts', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
 const engine = ast.statements.find(node => ts.isClassDeclaration(node) && node.name.text === 'BreakoutEngine');
 const meleePredicate = ast.statements.find(node => ts.isVariableStatement(node) && node.declarationList.declarations.some(d => d.name.getText(ast) === 'isMeleeTool'));
-const names = ['start', 'resumeOfficeMedia', 'pauseOfficeMedia', 'pauseRadio', 'tuneRadio', 'bindEvents', 'endLookDrag', 'setPaused', 'openJob', 'updatePointer', 'updateVegetationPointer', 'look', 'beginCorpseDrag', 'moveCorpseDrag', 'finishCorpseDrag', 'finishOfficeGrab', 'pickupAt', 'interact', 'shoot'];
+const names = ['start', 'resumeSceneMedia', 'pauseOfficeMedia', 'pauseRadio', 'tuneRadio', 'bindEvents', 'endLookDrag', 'setPaused', 'openJob', 'updatePointer', 'updateVegetationPointer', 'look', 'beginCorpseDrag', 'moveCorpseDrag', 'finishCorpseDrag', 'finishOfficeGrab', 'stopFiring', 'pickupAt', 'interact', 'shoot'];
 const members = names.map(name => {
   const member = engine.members.find(node => node.name?.getText(ast) === name);
   assert(member, `Exercise the actual ${name} implementation`);
@@ -76,6 +76,26 @@ function setup({ officePicking = false } = {}) {
   return { state, canvas, window, document, captures, clicks, swings, jobs, card, nav, dispatch, rightDown, leftClick };
 }
 
+for (const pointerType of ['mouse', 'touch']) {
+  const endings = ['pointerup', 'pointercancel', 'lostpointercapture', 'blur'];
+  if (pointerType === 'mouse') endings.push('pointermove');
+  for (const ending of endings) {
+    const h = setup(), { state } = h;
+    Object.assign(state, { weapon: 'star', phase: 'office', pickup: { active: false } });
+    const audio = [];
+    state.impactAudio.starBeam = on => audio.push(on);
+    state.starBeam = { active: false, stop() { this.active = false; } };
+    h.dispatch(h.canvas, 'pointerdown', { pointerType, pointerId: 9 });
+    assert(state.shooting && h.captures.has(9), 'Holding the star captures either input');
+    h.dispatch(h.window, 'pointermove', { pointerType, pointerId: 9, clientX: 790, clientY: 170 });
+    assert(state.pointer.x > .5 && state.pointer.y > .4, 'The beam follows a sustained drag');
+    state.starBeam.active = true;
+    h.dispatch(ending === 'lostpointercapture' ? h.canvas : h.window, ending, { pointerType, pointerId: 9, buttons: 0 });
+    assert(!state.shooting && !state.starBeam.active && state.firingPointer === null && !h.captures.has(9));
+    assert.deepEqual(audio, [false], 'Interruption immediately silences the beam');
+  }
+}
+
 // The same click that exchanges tools must never use either of them.
 const deskTools = ['pistol', 'hammer', 'phone', 'latte', 'bat'];
 for (const pointerType of ['mouse', 'touch']) {
@@ -105,6 +125,11 @@ for (const pointerType of ['mouse', 'touch']) {
   leftClick({ pointerType });
   assert.equal(state.weapon, 'phone', 'Distant props stay out of reach');
   assert.equal(uses, 1, 'A click away from a reachable pickup still uses the held tool');
+  state.drawerMode = true;
+  hit.distance = 2;
+  leftClick({ pointerType });
+  assert.equal(state.weapon, 'phone', 'Aiming at another desk tool in drawer mode keeps the selected one');
+  assert.equal(uses, 2);
 }
 
 // Ordinary desktop clicks generate pointerdown followed by mousedown. They

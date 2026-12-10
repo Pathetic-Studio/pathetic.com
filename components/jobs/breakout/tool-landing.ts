@@ -3,7 +3,7 @@ import type { Body } from "cannon-es";
 import { OfficeDestruction, ROOM } from "./destruction";
 
 /** Choose a visible patch of desk or carpet where the whole tool can settle and be picked up. */
-export function findToolLanding(physics: OfficeDestruction, camera: THREE.PerspectiveCamera, body: Body) {
+export function findToolLanding(physics: OfficeDestruction, camera: THREE.PerspectiveCamera, body: Body, preferred?: THREE.Vector3) {
   const prop = physics.props.find((item) => item.body === body)!;
   camera.updateMatrixWorld(true);
   const eye = camera.position,
@@ -53,6 +53,12 @@ export function findToolLanding(physics: OfficeDestruction, camera: THREE.Perspe
   };
   // The display sits in a real gap, often between the monitor and radio.
   // Nearby furniture can overhang that exact spot. Probe around it as well.
+  if (preferred) {
+    for (const dx of [0, .28, -.28]) for (const dz of [0, -.22, .22]) {
+      consider(preferred.x + dx, preferred.z + dz);
+    }
+    if (best) return { landing: best, rotation: prop.rotation.clone() };
+  }
   const previous = prop.object.position;
   consider(previous.x, previous.z);
   for (const dx of [0, -.22, .22]) for (const dz of [0, -.22, .22]) {
@@ -69,7 +75,7 @@ export function findToolLanding(physics: OfficeDestruction, camera: THREE.Perspe
   }
   // The home position also provides a recovery point in a fully obstructed corner.
   if (!best) {
-    const home = prop.home;
+    const home = preferred ?? prop.home;
     best = new THREE.Vector3(
       home.x,
       physics.surfaceBelow(home.x, eye.y + 0.05, home.z).height + half.y + 0.02,

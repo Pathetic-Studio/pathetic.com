@@ -35,7 +35,7 @@ async function loadGeometryModel(relativePath) {
 
 try {
   await fs.symlink(path.join(root, 'node_modules'), path.join(temporary, 'node_modules'), 'dir');
-  for (const name of ['fracture-geometry', 'wall-fracture', 'office-finish', 'destruction', 'office-props', 'office-equipment', 'stereo-waves', 'weapons', 'tool-landing']) {
+  for (const name of ['fracture-geometry', 'wall-fracture', 'office-finish', 'destruction', 'office-props', 'copier-print-run', 'printer-pizza', 'office-equipment', 'stereo-waves', 'weapon-options', 'weapons', 'tool-landing']) {
     const source = await fs.readFile(path.join(root, 'components/jobs/breakout', `${name}.ts`), 'utf8');
     const output = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2020 } }).outputText.replace(/from "\.\/([^"]+)"/g, 'from "./$1.mjs"');
     await fs.writeFile(path.join(temporary, `${name}.mjs`), output);

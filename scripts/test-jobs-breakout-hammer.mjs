@@ -29,7 +29,7 @@ async function loadGeometryModel(relativePath) {
 
 try {
   await fs.symlink(path.join(root, 'node_modules'), path.join(temporary, 'node_modules'), 'dir');
-  for (const name of ['melee', 'weapons']) {
+  for (const name of ['melee', 'weapon-options', 'weapons']) {
     const source = await fs.readFile(path.join(root, 'components/jobs/breakout', `${name}.ts`), 'utf8');
     const output = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2020 } }).outputText.replace(/from "\.\/([^"]+)"/g, 'from "./$1.mjs"');
     await fs.writeFile(path.join(temporary, `${name}.mjs`), output);
@@ -125,6 +125,7 @@ try {
         // for the same distance travelled (independent of random timing).
         const halfway = [];
         pointAt(first[1]); hits.length = 0;
+        const viewDirection = camera.getWorldDirection(new THREE.Vector3());
         for (let i = 0; i < 8; i++) {
           const near = toolView.facePosition(new THREE.Vector3());
           toolView.swing(ray);
@@ -132,6 +133,8 @@ try {
           for (let frame = 0; frame < 96; frame++) {
             step(1/120);
             const head = toolView.facePosition(probe);
+            if (frame === 3) assert(head.clone().sub(near).dot(viewDirection) < -.012,
+              'The near-camera draw-back must be visible before the forward stroke');
             if (!crossed && head.z < (near.z + first[1].z) / 2) {
               halfway.push(head.clone());
               crossed = true;

@@ -21,7 +21,7 @@ console.error = (...args) => failures.push(args.join(' '));
 const start = performance.now();
 try {
   await fs.symlink(path.join(root, 'node_modules'), path.join(temporary, 'node_modules'), 'dir');
-  for (const name of ['fracture-geometry', 'wall-fracture', 'office-finish', 'destruction', 'office-props', 'stereo-waves', 'office-equipment', 'crt-housing', 'office-monitor', '../office-visuals']) {
+  for (const name of ['fracture-geometry', 'wall-fracture', 'office-finish', 'destruction', 'weapon-options', 'star-beam', 'office-props', 'stereo-waves', 'copier-print-run', 'printer-pizza', 'office-equipment', 'ceiling-nest', 'crt-housing', 'crt-contents', 'workshop-rat', 'workshop-electricity', 'workshop-light', 'workshop-terminal', 'monitor-workshop', 'office-monitor', '../office-visuals']) {
     const source = await fs.readFile(path.join(root, 'components/jobs/breakout', `${name}.ts`), 'utf8');
     const output = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2020 } }).outputText.replace(/from "\.\/([^"]+)"/g, 'from "./$1.mjs"');
     await fs.writeFile(path.join(temporary, `${path.basename(name)}.mjs`), output.replace('from "../office-visuals"', 'from "./office-visuals.mjs"'));
@@ -32,8 +32,8 @@ try {
     listening: true, hits: 0, material: null, isBreak: false, drops: [], pours: [], tick: 0,
     strike(material, _point, _power, isBreak) { this.hits++; this.material = material; this.isBreak = isBreak; },
     rubble(point, strength) { this.pours.push({ at: this.tick, point: point.clone(), strength }); },
-    land(material, point, speed, mass, carpet) {
-      if (this.recordDrops) this.drops.push({ material, x: point.x, y: point.y, speed, mass, carpet });
+    land(material, point, speed, mass, carpet, support) {
+      if (this.recordDrops) this.drops.push({ material, x: point.x, y: point.y, speed, mass, carpet, support });
     },
   };
   const scene = new THREE.Scene(), physics = new OfficeDestruction(scene, 80, impacts), resources = [];
@@ -338,7 +338,12 @@ try {
 
   physics.reset();
   const partial = part('Cubicle back 1');
+  const rail = partial.children.find(child => child.userData.impactMaterial === 'metal');
+  assert(rail);
+  physics.hit(rail, rail.getWorldPosition(new THREE.Vector3()), new THREE.Vector3(0, 0, -1), .3, 0);
+  assert.equal(impacts.material, 'metal', 'A tap on the cubicle rail sounds metallic');
   physics.hit(partial, new THREE.Vector3(-2, 1.7, -2.78), new THREE.Vector3(0, 0, -1), 5, 0);
+  assert.equal(impacts.material, 'partition', 'Cubicle panels use their padded-core and frame recording');
   const partialState = physics.fractureSnapshot().find(surface => surface.name === 'Cubicle back 1');
   assert(partialState.released > 0 && partialState.released < partialState.total, 'A local hit should retain the other anchored half');
   assert(physics.supportSnapshot().every(chunk => !chunk.remaining || chunk.supported), 'No disconnected static fragment may remain suspended');
@@ -408,11 +413,14 @@ try {
   for (const fps of [30, 60, 120]) {
     physics.reset();
     const panel = physics.panels.filter(item => item.front).sort((a, b) => a.mesh.position.distanceToSquared(new THREE.Vector3(0, 2.4, -6)) - b.mesh.position.distanceToSquared(new THREE.Vector3(0, 2.4, -6)))[0];
-    const contact = panel.mesh.position.clone(), countBefore = physics.world.bodies.length, timeBefore = physics.world.time;
+    const contact = panel.mesh.position.clone(), timeBefore = physics.world.time;
     impacts.pours.length = 0;
     physics.hit(panel.mesh, contact, new THREE.Vector3(0, 0, -1), .5, 0);
-    assert(!panel.broken && physics.crumbleSnapshot().active === 4, 'A small rear-wall hit must shed plaster before the main slab breaks');
-    assert.equal(physics.world.bodies.length, countBefore, 'Small chips must add no Cannon bodies or contact pairs');
+    assert(panel.broken && physics.crumbleSnapshot().active > 0, 'A light rear-wall contact breaks the plaster and sheds grit together');
+    // Isolate the grit after confirming both layers were released. The large
+    // pieces have their own tumble, contact and rubble-sound checks below.
+    assert.equal(physics.debris.length, panel.fragments.length);
+    for (const shard of physics.debris) shard.body.sleep();
     const chips = physics.wallCrumbs.filter(crumb => crumb.age < 3.1);
     assert(chips.every(crumb => Math.abs(crumb.position.x - contact.x) <= .1 && Math.abs(crumb.position.y - contact.y) <= .09 && crumb.position.z > -5.9), 'Chips must start at the actual wall impact, on the room-facing surface');
     const initial = chips.map(crumb => crumb.position.clone());
@@ -467,6 +475,22 @@ try {
     physics.reset();
     const island = physics.panels.find(p => p.side === side && !p.support.framed);
     assert(island && island.support.neighbours.length >= 3);
+    const direction = new THREE.Vector3(side === 2 ? -1 : side === 3 ? 1 : 0, 0, side === 0 ? -1 : side === 1 ? 1 : 0);
+    const ray = new THREE.Raycaster(island.mesh.position.clone().addScaledVector(direction, -.5), direction);
+    const contact = physics.projectileHit(ray, 1);
+    assert(contact?.object === island.mesh, `The projectile must directly hit the selected wall cell on side ${side}.`);
+    physics.hit(contact.object, contact.point, direction, 0, 0);
+    assert(!island.broken, 'A zero-energy contact leaves the wall in place');
+    physics.hit(contact.object, contact.point, direction, .1, 0);
+    const wall = physics.wallGeometry.getAttribute('position').array;
+    assert(wall.subarray(3 * island.start, 3 * (island.start + island.count)).every(value => value === 0),
+      'Even the lightest direct hit must open the painted wall geometry on this frame');
+    assert(island.broken && !island.body.world && !physics.collisionTargets.includes(island.mesh));
+    assert(island.fragments.length > 1 && island.fragments.every(piece => physics.debris.some(shard =>
+      shard.mesh.geometry === piece.geometry && shard.mesh.visible && shard.mesh.parent === scene &&
+      shard.body.world === physics.world && shard.body.velocity.length() > 0)),
+      'The struck cell splits into visible, moving pieces on all four walls');
+    physics.reset();
     for (const neighbour of island.support.neighbours) {
       if (!neighbour.broken) physics.hit(neighbour.mesh, neighbour.mesh.position, repeatedAim.ray.direction, 2, 0);
     }
@@ -561,9 +585,12 @@ try {
   const sleepingDebris = [...physics.debris];
   physics.world.bodies.forEach(body => { body.velocity.setZero(); body.angularVelocity.setZero(); body.sleep(); });
   const settledTime = physics.world.time;
-  for (let frame = 0; frame < 225; frame++) physics.step(.05);
+  const sizes = sleepingDebris.map(piece => piece.mesh.scale.clone());
+  for (let frame = 0; frame < 215; frame++) physics.step(.05);
+  assert(sleepingDebris.every((piece, i) => piece.mesh.scale.equals(sizes[i])), 'Rubble retains its physical size through the cleanup window');
+  for (let frame = 215; frame < 225; frame++) physics.step(.05);
   assert.equal(physics.world.time, settledTime, 'Sleeping debris must not restart integration during its removal timer');
-  assert(sleepingDebris.every(piece => !piece.mesh.parent && !piece.body.world), 'Sleeping debris must still shrink and leave the scene');
+  assert(sleepingDebris.every(piece => !piece.mesh.parent && !piece.body.world), 'Sleeping debris must still release its meshes and bodies');
   checkDecorations();
   physics.reset();
   const prints = physics.hangingObjects;
@@ -617,8 +644,14 @@ try {
   physics.reset();
   assert(physics.world.constraints.length === 0 && physics.world.bodies.length === baseBodies, 'Reset mid-grab removes the pointer body and restores every mount');
   const { OfficeEquipment } = await import(pathToFileURL(path.join(temporary, 'office-equipment.mjs')));
-  let radioStops = 0;
-  const equipment = new OfficeEquipment(scene, physics, resources, layout.tableY, () => radioStops++);
+  let radioStops = 0, radioRelease, pizzaReveals = 0, revealedSlice;
+  const equipment = new OfficeEquipment(scene, physics, resources, layout.tableY, (point, rotation, velocity) => {
+    radioStops++;
+    radioRelease = { point, rotation: rotation.clone(), velocity };
+  }, (point, rotation, velocity) => {
+    pizzaReveals++;
+    revealedSlice?.reveal(point, rotation, velocity);
+  });
   const printer = scene.getObjectByName('Office copier'), radio = scene.getObjectByName('Desk radio');
   assert(!Array.isArray(printer.material) && printer.geometry.groups.length === 0, 'All intact copier details share one draw');
   const copierUV = printer.geometry.getAttribute('uv');
@@ -644,6 +677,30 @@ try {
   for (let round = 0; round < 2; round++) {
     const stops = radioStops;
     const direction = new THREE.Vector3(0, -.1, -1).normalize();
+    assert.equal(printer.children.filter(m => m.name.startsWith("Printed sheet")).length, 0);
+    const initialBodies = physics.world.bodies.length;
+    for (let frame = 0; frame < 40; frame++) equipment.updatePrinter(1 / 30);
+    const feeding = printer.getObjectByName('Printed sheet 1');
+    const visibleLength = () => feeding.geometry.boundingBox.max.z - feeding.geometry.boundingBox.min.z;
+    const firstLength = visibleLength();
+    const firstTrailingEdge = feeding.position.z + feeding.geometry.boundingBox.min.z;
+    const uv = feeding.geometry.getAttribute('uv');
+    assert(firstLength > 0 && firstLength < .4 && uv.getY(0) < 1 && uv.getY(1) === uv.getY(0));
+    for (let frame = 0; frame < 9; frame++) equipment.updatePrinter(1 / 30);
+    assert(visibleLength() > firstLength && Math.abs(feeding.position.z + feeding.geometry.boundingBox.min.z - firstTrailingEdge) < 1e-6,
+      'The image uncovers from a fixed roller nip at its native scale');
+    for (let frame = 0; frame < 35 * 30; frame++) equipment.updatePrinter(1 / 30);
+    const printed = printer.children.filter(m => m.name.startsWith("Printed sheet"));
+    assert.equal(printed.length, 5, 'The printer stops after filling its bounded tray');
+    const printColumns = printed.map(sheet => {
+      const uvs = sheet.geometry.getAttribute('uv');
+      const left = uvs.getX(0), right = uvs.getX(1);
+      assert.equal(right - left, 1 / 8, 'The photo fills exactly one artwork cell throughout the feed');
+      return left * 8;
+    });
+    assert.deepEqual(printColumns, round ? [5,6,7,0,1] : [0,1,2,3,4],
+      'The tray mixes pants and meme objects and continues the print run after reset');
+    assert.equal(physics.world.bodies.length, initialBodies, 'Printing an intact page needs no physics body');
     const beforeCopier = impacts.hits;
     physics.hit(printer, printer.position, direction, 5, 0);
     physics.hit(printer, printer.position, direction, 5, 0);
@@ -651,8 +708,10 @@ try {
     assert(impacts.material === 'plastic' && impacts.isBreak);
     assert.equal(physics.broken, 1, 'Repeated hits on a retired printer cannot duplicate debris');
     const sheets = physics.props.filter(p => p.enabled && p.object.name.startsWith('Printed sheet'));
-    assert.equal(sheets.length, 8);
-    assert(sheets.every(p => p.object.material === printer.material), 'Released pieces keep the same surface finish and print atlas');
+    assert.equal(sheets.length, 5);
+    assert(sheets.every(p => printed.includes(p.object) && p.object.material === printed[0].material),
+      'Breaking the tray releases the actual printouts, with their original art');
+    assert.equal(pizzaReveals, round + 1, 'The copier releases its hidden slice once per reset');
     assert(sheets.every(p => p.body.velocity.y > 0), 'Pages leave the output tray on impact');
     assert(sheets.every(p => !(p.body.collisionFilterGroup & p.body.collisionFilterMask) && (p.body.collisionFilterMask & 1)),
       'Stacked sheets can fan out and still land on the furniture');
@@ -668,6 +727,9 @@ try {
     physics.hit(radio, radio.position, direction, 2, 0);
     equipment.updateRadioWaves(true, 2.4); assert(!waves.visible, 'Late media events cannot illuminate a smashed radio');
     assert.equal(radioStops, stops + 1);
+    assert(radio.worldToLocal(radioRelease.point.clone()).z > .2 && radioRelease.velocity.y > 0,
+      'Breaking the radio ejects its hidden star out of the front with upward momentum');
+    assert(radioRelease.rotation.angleTo(radio.quaternion) < .0001);
     for (const name of ['Radio left fascia','Radio right fascia','Radio cassette','Radio circuit board','Radio speaker left','Radio speaker right','Radio battery A','Radio battery B']) {
       const shard = scene.getObjectByName(name);
       assert(shard && physics.canGrab(shard) && physics.collisionTargets.includes(shard), name + ' detaches on the first impact');
@@ -688,6 +750,10 @@ try {
     assert(side.visible && !cabinet.visible && side.position.distanceTo(lifted) < .7);
     assert(side.position.z < lifted.z - .35 && side.quaternion.angleTo(orientation) < 1e-6,
       'Loose panels break away at the angle and position of the moved cabinet');
+    physics.hit(side, side.position, direction, 2, 0);
+    assert(scene.getObjectByName('Copier vented panel upper shell').visible &&
+      scene.getObjectByName('Copier vented panel lower shell').visible && !side.visible,
+      'A direct blow splits the side casing along its molded fracture');
     for (const [parent, contents] of [
       ['Scanner deck and controls', ['Scanner bed', 'Copier keypad', 'Scanner glass']],
       ['Copier document feeder', ['Scanner lid', 'Feeder cover', 'Feeder paper guide']],
@@ -706,6 +772,10 @@ try {
     assert.equal(physics.world.bodies.length, fullyEquipped);
   }
   // Exercise the shipped CRT mesh and its material UVs at room scale.
+  // The earlier tabletop sweep fixture also used the CRT's exact desk spot.
+  // Park it for these runs so two overlapping 8 kg monitors can't launch each other.
+  physics.moveProp(body, new THREE.Vector3(-4, half.y, 4), true);
+  body.sleep();
   const { OfficeMonitor } = await import(pathToFileURL(path.join(temporary, 'office-monitor.mjs')));
   const glb = await fs.readFile(path.join(root, 'public/desktop-flow/stack-toy/computer.glb'));
   const model = await new GLTFLoader().parseAsync(glb.buffer.slice(glb.byteOffset, glb.byteOffset + glb.length), '');
@@ -718,12 +788,14 @@ try {
   globalThis.document = { createElement: tag => tag === 'video' ? video : { getContext: () => null } };
   globalThis.Image = class {};
   let crt;
-  try { crt = new OfficeMonitor(model.scene, mount, layout, physics, resources); }
+  const ratSounds = [];
+  try { crt = new OfficeMonitor(model.scene, mount, layout, physics, resources, (cue, point) => ratSounds.push({ cue, point: point.clone() })); }
   finally { delete globalThis.document; delete globalThis.Image; }
   assert.equal(physics.world.bodies.length, fullyEquipped + 1, 'The intact CRT adds one rigid body');
   const direction = new THREE.Vector3(0, 0, -1);
   const allShapes = crt.body.shapes.length;
   for (const yaw of [0, -.6]) {
+    ratSounds.length = 0;
     physics.releaseProp(crt.body, new THREE.Vector3(0, 3, 1), new THREE.Quaternion().setFromEuler(new THREE.Euler(.12, yaw, .1)), 1, new THREE.Vector3());
     const from = mount.localToWorld(new THREE.Vector3(0, .12, 1.4)), to = mount.localToWorld(new THREE.Vector3(0, .12, -1));
     const aim = new THREE.Raycaster(from, to.clone().sub(from).normalize());
@@ -733,7 +805,70 @@ try {
     assert(impacts.material === 'glass' && impacts.isBreak, 'The screen must sound like glass at the moment it breaks');
     assert(crt.broken && video.paused && mount.visible && crt.body.world && !glass.object.parent);
     assert.equal(crt.body.shapes.length, allShapes - 1, 'Smashing the screen removes its contact plate');
-    assert(physics.debris.length && physics.debris.every(d => d.mesh.name === 'CRT glass shard'), 'A screen hit leaves the housing on the desk');
+    assert(physics.debris.some(d => d.mesh.name === 'CRT glass shard') && !physics.debris.some(d => d.mesh.name === 'CRT casing shard'), 'Opening the front leaves the outer casing on the desk');
+    const observer = new THREE.PerspectiveCamera(62, 1.6, .05, 100); observer.position.copy(from);
+    observer.lookAt(to); observer.updateMatrixWorld();
+    assert(!physics.debris.some(d=>d.mesh.name === 'Mini floppy disk'), 'Let the glass leave the opening before spilling the ledge');
+    for (let i = 0; i < 14; i++) crt.update(1/60,observer,false);
+    const extras = physics.debris.filter(d => d.mesh.name === 'Mini floppy disk' || d.mesh.name === 'Mini pencil');
+    assert.equal(extras.length,2);
+    const floppyHeading = new THREE.Vector3(0,0,1).applyQuaternion(mount.quaternion);
+    assert(extras.every(d=>physics.canGrab(d.mesh) && floppyHeading.dot(new THREE.Vector3(...d.body.velocity.toArray())) > .6), 'The ledge contents tumble out of a rotated cabinet with the glass');
+    const mug = physics.props.find(p=>p.enabled && p.object.name === "Rat's coffee mug")?.object;
+    assert(mug?.visible, 'The complete cup can be picked up before it lands');
+    assert(!physics.debris.some(d=>d.mesh.name === 'Miniature keyboard'), 'The terminal remains mounted for the rat');
+    const interior = mount.getObjectByName('Inside the CRT');
+    const operator = interior.getObjectByName('Rat operator');
+    assert(interior.visible && operator.visible);
+    const head = operator.getObjectByName('Rat head');
+    assert(head.getObjectByName('Blue courier cap'), 'The cap follows the skull');
+    const desk = interior.getObjectByName('Steel work desk');
+    const screen = interior.getObjectByName('Bowed phosphor display');
+    const keyboard = interior.getObjectByName('Miniature keyboard');
+    const cabinetAxes = interior.getWorldQuaternion(new THREE.Quaternion()).invert();
+    for (const part of [desk, screen]) {
+      const facing = part.getWorldDirection(new THREE.Vector3()).applyQuaternion(cabinetAxes);
+      assert(facing.x < -.9999, 'The desk and display face left in profile relative to the CRT opening, including after reset');
+    }
+    const inCabinet = part => interior.worldToLocal(part.getWorldPosition(new THREE.Vector3()));
+    const ratAt = inCabinet(operator), deskAt = inCabinet(desk);
+    assert(Math.abs(ratAt.z - deskAt.z) < .02, 'The rat sits directly across from its workstation');
+    assert(ratAt.x < inCabinet(keyboard).x && inCabinet(keyboard).x < inCabinet(screen).x,
+      'The keyboard sits between the operator and its screen');
+    const zap = interior.getObjectByName('Electrical discharge');
+    const roomCamera = observer.clone();
+    roomCamera.position.copy(mount.localToWorld(new THREE.Vector3(0,.45,5)));
+    roomCamera.lookAt(to); roomCamera.updateMatrixWorld();
+    const skull = interior.worldToLocal(head.getWorldPosition(new THREE.Vector3()));
+    const overGlass = (x, y) => {
+      const p = interior.localToWorld(skull.clone().add(new THREE.Vector3(x,y,0))).project(roomCamera);
+      return new THREE.Vector2(p.x,p.y);
+    };
+    const follow = (pointer, frames = 90) => {
+      for (let i = 0; i < frames; i++) crt.update(1/60, roomCamera, false, pointer);
+      const neck = head.getWorldPosition(new THREE.Vector3()).project(roomCamera);
+      const nose = head.localToWorld(new THREE.Vector3(0,8,259)).project(roomCamera);
+      return { yaw: head.rotation.y, pitch: head.rotation.x, muzzleX: (nose.x-neck.x)*640, muzzleY: (nose.y-neck.y)*400 };
+    };
+    const left = follow(overGlass(-.24,0)), next = follow(overGlass(.24,0),1), right = follow(overGlass(.24,0));
+    assert(next.yaw > left.yaw && next.yaw-left.yaw < (right.yaw-left.yaw)*.25, 'A quick cursor reversal eases through the neck');
+    assert(right.muzzleX - left.muzzleX > 2.5, 'Mouse movement within the CRT visibly changes the muzzle silhouette at 1280×800');
+    const up = follow(overGlass(0,.14)), down = follow(overGlass(0,-.14));
+    assert(up.muzzleY - down.muzzleY > 1.5, 'A vertical sweep over the opening raises and lowers the nose');
+    const farLeft = follow(new THREE.Vector2(-1,1)), farRight = follow(new THREE.Vector2(1,-1));
+    assert(farRight.yaw - farLeft.yaw < .75 && farRight.pitch - farLeft.pitch < .43,
+      'Going to the viewport corners stays within the neck limits');
+    for (let i = 0; i < 660; i++) crt.update(1/60, observer, false);
+    assert(operator.visible && !zap.visible && operator.scale.equals(new THREE.Vector3(1,1,1)), 'A quiet revealed rat stays indefinitely at physical size');
+    assert.deepEqual(ratSounds.map(event => event.cue), ['reveal']);
+    if (yaw === 0) {
+      const near = mount.position.clone().add(new THREE.Vector3(.45, 0, .2));
+      physics.hit(new THREE.Object3D(), near, direction, 2, 0);
+      assert.equal(ratSounds.length, 1, 'A point hit on a different object cannot scare the rat');
+      physics.hit(new THREE.Object3D(), near, direction, 2, .62);
+      crt.update(.10, observer, false);
+      assert(zap.visible && operator.visible, 'A swing that physically knocks the cabinet triggers the flash');
+    }
     const rear = aim.intersectObject(mount, true)[0];
     const ray = new CANNON.Ray(new CANNON.Vec3(...from.toArray()), new CANNON.Vec3(...to.toArray()));
     const physical = new CANNON.RaycastResult(); ray.mode = CANNON.Ray.CLOSEST; ray.intersectBody(crt.body, physical);
@@ -747,6 +882,18 @@ try {
     assert.equal(physics.debris.length, count, 'A stale hit on the ejected glass cannot demolish the shell');
     physics.hit(rear.object, rear.point, aim.ray.direction, 2, 0);
     assert(!mount.visible && !crt.body.world && physics.debris.some(d => d.mesh.name === 'CRT casing shard'));
+    assert.equal(impacts.material, 'casing', 'A hit on the monitor shell uses a hollow plastic break');
+    crt.update(.11, observer, false);
+    assert(zap.visible && zap.parent.parent === scene, 'The zap remains visible in world space during cabinet disassembly');
+    crt.update(.46, observer, false);
+    assert(!operator.visible && !zap.visible, 'The rat disappears on the discharge');
+    assert.deepEqual(ratSounds.map(event => event.cue), ['reveal','teleport'], 'Each cue fires exactly once per reveal');
+    assert(ratSounds.every(event => event.point.distanceTo(mount.position) < 1.3), 'The sounds originate at the actual relocated cabinet');
+    const terminalParts = ['Monitor casing','Miniature keyboard','Phosphor tube','Steel work desk'];
+    assert.equal(physics.debris.filter(d => terminalParts.includes(d.mesh.name)).length,4,'The desk, terminal and tube become separate grab targets');
+    physics.hit(mug.children[0],mug.position,direction,1.4,0);
+    assert(!mug.visible && physics.debris.filter(d=>d.mesh.name.startsWith('Mini mug ceramic piece')).length === 3,'The mug breaks along its irregular joins');
+    assert.equal(physics.broken,1,'Breaking the miniature contents does not count as another office prop');
     assert.equal(physics.broken, 1, 'Opening and then breaking the case counts as one monitor');
     physics.reset(); equipment.reset(); crt.reset();
     assert.equal(crt.body.shapes.length, allShapes); assert(glass.object.parent);
@@ -757,10 +904,19 @@ try {
     const glass = physics.closestHit(aim(), 12);
     assert(glass.object.material.isMeshBasicMaterial);
     physics.hit(glass.object, glass.point, aim().ray.direction, 2, 0);
-    for (let i = 0; i < 120; i++) physics.step(1 / 60);
+    const observer = new THREE.PerspectiveCamera(); observer.position.copy(origin);
+    for (let i = 0; i < 120; i++) { physics.step(1/60); crt.update(1/60,observer,false); }
+    assert(physics.debris.some(d=>d.mesh.name.startsWith('Mini mug ceramic piece')), 'The falling mug shatters on contact with the desk or carpet');
     const behindGlass = physics.closestHit(aim(), 12);
     assert(behindGlass?.object.userData.propBody === crt.body,
       `Cubicle trim must stay behind the open monitor when the shards settle. Hit ${behindGlass?.object.name}`);
+    const beforeKnock = ratSounds.length;
+    const contact = new CANNON.ContactEquation(body, crt.body);
+    contact.ni.set(1,0,0); body.velocity.set(.12,0,0);
+    crt.body.dispatchEvent({ type: 'collide', body, contact });
+    assert.equal(ratSounds.length, beforeKnock, 'A resting or slow desk contact leaves the rat at work');
+    body.velocity.set(3,0,0); crt.body.dispatchEvent({ type: 'collide', body, contact });
+    assert.equal(ratSounds.length, beforeKnock + 1, 'A moving prop striking the open cabinet triggers the discharge');
     physics.reset(); equipment.reset(); crt.reset();
   }
   for (const angle of [.7, -1.25]) {
@@ -776,6 +932,7 @@ try {
     const shards = new THREE.Box3();
     for (const { mesh, body } of physics.debris) {
       assert(body.shapes.length > 0 && body.shapes.length <= 3 && body.shapes.every(shape => shape instanceof CANNON.Box || shape.vertices.length <= 14), 'CRT debris uses small surface colliders');
+      if (mesh.name !== 'CRT glass shard' && mesh.name !== 'CRT casing shard') continue;
       // Only count the original shell surfaces, excluding the inset cut faces.
       const positions = mesh.geometry.getAttribute('position');
       for (let i = 0; i < positions.count; i++) shards.expandByPoint(new THREE.Vector3().fromBufferAttribute(positions, i).applyMatrix4(mesh.matrixWorld));
@@ -802,15 +959,17 @@ try {
   assert(low[0]?.carpet && high[0]?.carpet && high[0].speed > 2 * low[0].speed);
   assert(Math.abs(high[0].x - 4) < .2 && Math.abs(high[0].y) < .08, 'Pan and damping must use the actual floor contact');
   const deskLandings = dropPhone(-1.54, layout.tableY + .65, -.9);
-  assert(deskLandings.some(hit => !hit.carpet && hit.y > layout.tableY - .09), 'Dropping onto the desk produces a hard-surface impact');
+  assert(deskLandings.some(hit => hit.support === 'wood' && hit.y > layout.tableY - .09), 'The swept tabletop reports its wood contact at the drop point');
   impacts.drops.length = 0;
   for (let frame = 0; frame < 120; frame++) physics.step(1 / 60);
   assert.equal(impacts.drops.length, 0, 'Settled contact manifolds are silent');
   const wall = physics.panels.find(panel => panel.front && !panel.broken);
-  physics.hit(wall.mesh, wall.mesh.position, direction, .5, 0);
-  assert(impacts.material === 'plaster' && !impacts.isBreak, 'A dent and a fracture must sound different');
+  const soundsBeforeFood = impacts.hits;
+  physics.hit(wall.mesh, wall.mesh.position, direction, .1, 0, 'fractures-only');
+  assert.equal(impacts.hits, soundsBeforeFood + 1, 'Food adds one plaster break when it opens the wall');
+  assert(impacts.material === 'plaster' && impacts.isBreak && wall.broken);
   physics.hit(wall.mesh, wall.mesh.position, direction, 2, 0);
-  assert(impacts.material === 'plaster' && impacts.isBreak);
+  assert.equal(impacts.hits, soundsBeforeFood + 1, 'The removed cell cannot make a second crack');
   const top = scene.getObjectByName('Desktop back 1');
   physics.hit(top, top.getWorldPosition(new THREE.Vector3()), direction, 3, 0);
   assert(impacts.material === 'wood' && impacts.isBreak);
@@ -818,6 +977,207 @@ try {
   physics.openExit();
   assert.equal(impacts.hits, beforeBreach + 1, 'Opening many wall panels together produces one main crack');
   console.log('Office impact checks passed for CRT glass, copier, desk landings, carpet, drop energy and sleeping bodies.');
+  {
+    const { PrinterPizza } = await import(pathToFileURL(path.join(temporary, 'printer-pizza.mjs')));
+    const foodContacts = [];
+    const pizza = new PrinterPizza(scene, physics, resources, (kind, point) => foodContacts.push({ kind, point: point.clone() }));
+    const target = new THREE.Vector3(0, 2, -3), pose = new THREE.Matrix4().makeTranslation(0, 2, 1);
+    assert.equal(pizza.launch(pose, target), undefined, 'Pizza stays hidden in the copier');
+    revealedSlice = pizza;
+    physics.hit(printer, printer.localToWorld(new THREE.Vector3(.11,.36,.28)), direction, 3, 0);
+    assert(pizza.available && pizza.body.world && pizza.root.position.y > .5);
+    for (let i = 0; i < 120; i++) {
+      equipment.updatePrinter(1 / 60);
+      physics.step(1 / 60);
+    }
+    const cover = scene.getObjectByName('Feeder cover');
+    assert(cover.visible && !scene.getObjectByName('Copier cabinet').visible && cover.position.y < 1.05,
+      'Breaking the scanner unclips its supports and lets the feeder fall');
+    assert(pizza.root.position.y < .12 && physics.canGrab(pizza.root),
+      'The slice falls from the machine onto the carpet and stays available for pickup');
+    physics.setPropEnabled(pizza.body, false); // pickup
+    for (let i = 6; i > 0; i--) {
+      assert.equal(pizza.pepperoniLeft, i);
+      assert.equal(pizza.launch(pose, target), 'pepperoni');
+      assert.equal(pizza.held.children.filter(m => m.visible).length, i);
+    }
+    assert.equal(pizza.launch(pose, target), 'slice');
+    assert.equal(pizza.launch(pose, target), undefined, 'The empty hand cannot throw another slice');
+    for(let i = 0; i < 75; i++) pizza.update(1/60, () => {});
+    assert(pizza.body.world && pizza.root.visible && !pizza.root.userData.weapon,
+      'The bare slice lands as a movable prop after its last throw');
+    pizza.reset();
+    assert(!pizza.root.visible && !pizza.body.world && pizza.held.children.every(m => m.visible));
+    foodContacts.length = 0;
+    const floorTarget = new THREE.Vector3(4.15, 0, 2.5);
+    pizza.reveal(new THREE.Vector3(4.15, 1.4, 3.5), new THREE.Quaternion(), new THREE.Vector3());
+    physics.setPropEnabled(pizza.body, false);
+    const hand = new THREE.Matrix4().makeTranslation(4.15, 1.4, 3.5);
+    for (let i = 0; i < 7; i++) pizza.launch(hand, floorTarget);
+    assert.equal(foodContacts.length, 0, 'The food contact is silent while airborne');
+    for (let i = 0; i < 40; i++) pizza.update(1/60, () => {});
+    assert.deepEqual(foodContacts.map(hit => hit.kind).sort(), [...Array(6).fill('pepperoni'), 'slice']);
+    assert(foodContacts.every(hit => Math.abs(hit.point.y) < 1e-6 && hit.point.distanceTo(floorTarget) < .12),
+      'Each wet impact uses the actual intersection with the office carpet');
+    pizza.reset();
+    pizza.reveal(new THREE.Vector3(0, 15, 0), new THREE.Quaternion(), new THREE.Vector3());
+    physics.setPropEnabled(pizza.body, false);
+    pizza.launch(new THREE.Matrix4().makeTranslation(0, 15, 0), new THREE.Vector3(0, 30, 0));
+    for (let i = 0; i < 150; i++) pizza.update(1/60, () => {});
+    assert.equal(foodContacts.length, 7, 'A projectile expiring in empty space makes no contact sound');
+    pizza.reset();
+
+    const emptyRoom = new THREE.Scene(), shell = new OfficeDestruction(emptyRoom, 36);
+    const impacts = [], slice = new PrinterPizza(emptyRoom, shell, resources, (_, p) => impacts.push(p.clone()));
+    const origin = new THREE.Vector3(.1, 2.3, 2), heldPose = new THREE.Matrix4().makeTranslation(...origin.toArray());
+    const pick = new THREE.Raycaster(new THREE.Vector3(), new THREE.Vector3(0, 0, -1));
+    for (const fps of [24, 120]) {
+      shell.reset(); slice.reset(); impacts.length = 0;
+      slice.reveal(origin, new THREE.Quaternion(), new THREE.Vector3()); shell.setPropEnabled(slice.body, false);
+      const center = shell.panels.find(p => p.front && !p.support.framed);
+      const [a, b] = center.support.outline;
+      const middle = a.clone().lerp(b, .5);
+      const inward = new THREE.Vector2(center.mesh.position.x, center.mesh.position.y).sub(middle).normalize();
+      const aimAt = (x, y) => {
+        pick.ray.origin.set(x, y, origin.z);
+        return shell.closestHit(pick, 15).point;
+      };
+      const withinEdge = middle.clone().addScaledVector(inward, .14);
+      const target = aimAt(withinEdge.x, withinEdge.y);
+      const throwAt = target => {
+        const shot = slice.launch(heldPose, target);
+        for (let i = 0; i < Math.ceil(1.5 * fps); i++) slice.update(1 / fps, () => {});
+        return shot;
+      };
+      assert.equal(throwAt(target), 'pepperoni');
+      assert(center.broken && !center.mesh.visible && !center.body.world && shell.broken === 1,
+        'A single topping must remove the plaster at its contact from both the rendered wall and collision wall');
+      const vertices = shell.wallGeometry.getAttribute('position').array;
+      assert(vertices.subarray(3 * center.start, 3 * (center.start + center.count)).every(v => v === 0));
+      assert(impacts.length === 1 && impacts[0].distanceTo(target) < .003, 'The topping must reach the aimed point across frame rates');
+      shell.clearWallDebris();
+      throwAt(target);
+      assert.equal(impacts.length, 1, 'A topping fits through an opening with clearance and cannot damage a distant edge');
+      assert.equal(shell.broken, 1);
+      const graze = middle.clone().addScaledVector(inward, .008);
+      throwAt(new THREE.Vector3(graze.x, graze.y, target.z));
+      assert.equal(shell.broken, 2, 'A topping that actually grazes the opening must dislodge the adjacent panel');
+      shell.clearWallDebris();
+      while (slice.pepperoniLeft) throwAt(target);
+      const intact = shell.panels.find(p => p.front && !p.broken && p.mesh.position.distanceTo(center.mesh.position) > 3);
+      const lastTarget = aimAt(intact.mesh.position.x, intact.mesh.position.y);
+      assert.equal(throwAt(lastTarget), 'slice');
+      assert(intact.broken && !intact.body.world && shell.broken === 3 && slice.body.world);
+      assert(impacts.at(-1).distanceTo(lastTarget) < .003, 'The slower, heavier slice still hits the selected spot');
+    }
+    shell.dispose();
+  }
+  {
+    const { prepareCeilingNest } = await import(pathToFileURL(path.join(temporary, 'ceiling-nest.mjs')));
+    const office = new THREE.Scene(), physics = new OfficeDestruction(office, 24);
+    const light = new THREE.MeshStandardMaterial({ emissive: 0xffffe8 }), unlit = new THREE.MeshStandardMaterial();
+    const geometry = new THREE.BoxGeometry(2, .1, 2.4); resources.push(geometry, light, unlit);
+    for (const x of [-3, 3]) {
+      const tile = new THREE.Mesh(geometry, light); tile.position.set(x, 4.85, -5.2); office.add(tile);
+      const support = physics.addStaticBox(tile.position, new THREE.Vector3(1, .05, 1.2));
+      physics.addFracturableMesh(tile, { kind: 'metal', pieces: 4, body: support,
+        suspendedTile: { brokenMaterial: unlit, onOpen: x > 0 ? prepareCeilingNest(physics, support, resources) : undefined } });
+    }
+    const cast = new THREE.Raycaster(new THREE.Vector3(), new THREE.Vector3(0, 1, 0));
+    const names = ['Pigeon nest','Pigeon egg 1','Pigeon egg 2'];
+    const idle = physics.world.bodies.length;
+    for (const x of [-3, 3, 3]) {
+      cast.ray.origin.set(x, 4.4, -5.2);
+      const contact = physics.projectileHit(cast, 2); assert(contact);
+      physics.hit(contact.object, contact.point, cast.ray.direction, 2, 0);
+      const part = contact.object.userData.fracturable;
+      assert.equal(physics.broken, 1);
+      assert(part.chunks.length && part.chunks.every(chunk => chunk.dynamic && chunk.body.velocity.y < 0 && chunk.mesh.material === unlit),
+        'A diffuser shot from below releases the whole tile into the room and switches its fragments off');
+      const contents = names.map(name => office.getObjectByName(name));
+      if (x < 0) assert(contents.every(piece => !piece), 'The other lamp cannot spill the nest');
+      else {
+        assert(contents.every(piece => piece?.position.y > 4.9 && piece.userData.detachedBody.world === physics.world));
+        assert.equal(physics.debris.length, part.chunks.length + 3);
+      }
+      for (let i = 0; i < 90; i++) physics.step(1 / 60);
+      assert(!physics.projectileHit(cast, 3), 'A clear opening must exist all the way through the fixture');
+      if (x > 0) assert(contents.every(piece => piece.position.y < .45 && piece.position.y >= 0),
+        'The nest and its two eggs must clear the hole and collide with the ground');
+      physics.reset();
+      assert(names.every(name => !office.getObjectByName(name)) && physics.world.bodies.length === idle);
+    }
+    physics.dispose();
+  }
+  {
+    const { StarBeam } = await import(pathToFileURL(path.join(temporary, 'star-beam.mjs')));
+    const office = new THREE.Scene(), field = new OfficeDestruction(office, 16);
+    const cube = new THREE.BoxGeometry(.2, .2, .2), material = new THREE.MeshBasicMaterial();
+    const prop = (x, z, mass = .5) => {
+      const mesh = new THREE.Mesh(cube, material);
+      mesh.position.set(x, .8, z); office.add(mesh); mesh.updateMatrixWorld();
+      return field.addProp(mesh, new THREE.Vector3(.1, .1, .1), mass);
+    };
+    const first = prop(0, -2, 8), nearby = prop(.31, -1.35), occluded = prop(0, -2.75);
+    const camera = new THREE.PerspectiveCamera(); camera.position.set(0, .8, 0); camera.updateMatrixWorld();
+    const ray = new THREE.Raycaster(camera.position, new THREE.Vector3(0, 0, -1));
+    const tip = new THREE.Vector3(.12, .75, -.2);
+    const beam = new StarBeam(office, resources, '#D8FF56');
+    const buffer = beam.mesh.geometry.getAttribute('position').array;
+    beam.update(0, tip, ray, camera, field, false);
+    assert(Math.abs(beam.contact.z + 1.9) < .01 && beam.mesh.visible);
+    assert(first.velocity.y > 1.8 && first.velocity.z < -1.8 && nearby.velocity.y > 0,
+      'The first electric pulse visibly lifts and kicks even an 8 kg prop and conducts to a nearby object');
+    assert.equal(occluded.velocity.length(), 0, 'A body behind the first obstruction must remain still');
+    const impulses = beam.thrown;
+    // Keep all targets in place to test a worst-case sustained hit on one body.
+    for (let i = 1; i < 180; i++) beam.update(i / 60, tip, ray, camera, field, true);
+    assert(beam.thrown > impulses && first.velocity.length() <= 8.00001 && first.angularVelocity.length() <= 11.00001);
+    assert(beam.mesh.geometry.drawRange.count <= beam.mesh.geometry.index.count);
+    assert.equal(beam.mesh.geometry.getAttribute('position').array, buffer, 'Discharges reuse their vertex buffer');
+    beam.stop(); assert(!beam.mesh.visible);
+    beam.reset(); assert.equal(beam.thrown + beam.pulses, 0);
+    // A held sweep touches fresh plaster well above the props. Verify the
+    // rendered openings and their moving silhouettes through the gameplay beam.
+    const origin = new THREE.Vector3(-2.2, 3.3, -1);
+    ray.ray.origin.copy(origin);
+    const firstPanel = field.closestHit(ray, 12)?.object.userData.panel;
+    assert(firstPanel?.front);
+    const adjoining = firstPanel.support.neighbours[0];
+    const seam = firstPanel.support.outline.filter(point =>
+      adjoining.support.outline.some(other => other.distanceToSquared(point) < 1e-10));
+    assert.equal(seam.length, 2, 'The two plaster cells share an actual edge');
+    const edgeMidpoint = seam[0].clone().lerp(seam[1], .5);
+    origin.set(edgeMidpoint.x, edgeMidpoint.y, -1);
+    origin.x += (firstPanel.mesh.position.x - origin.x) * .04;
+    origin.y += (firstPanel.mesh.position.y - origin.y) * .04;
+    ray.ray.origin.copy(origin);
+    const directHit = field.closestHit(ray, 12);
+    assert(directHit?.object === firstPanel.mesh, 'Both shots land just inside the same edge');
+    field.hit(directHit.object, directHit.point, ray.ray.direction, 2, 0);
+    assert(firstPanel.broken && field.broken === 1 && !adjoining.broken,
+      'A normal direct hit releases only the struck cell when the surrounding plaster is supported');
+    field.reset();
+    beam.update(4, origin, ray, camera, field, false);
+    assert(firstPanel.broken && !field.collisionTargets.includes(firstPanel.mesh),
+      'The first beam pulse against fresh plaster must clear a real opening');
+    assert(adjoining.broken && !field.collisionTargets.includes(adjoining.mesh) && field.broken === 2,
+      'The first electric pulse also tears out the cell across the shared seam and leaves all other plaster intact');
+    origin.x = 2.2;
+    ray.ray.origin.copy(origin);
+    const nextPanel = field.closestHit(ray, 12)?.object.userData.panel;
+    assert(nextPanel?.front && !nextPanel.broken);
+    for (let frame = 1; frame <= 12; frame++) {
+      field.step(1/60);
+      beam.update(4 + frame/60, origin, ray, camera, field, false);
+    }
+    assert(nextPanel.broken && !field.collisionTargets.includes(nextPanel.mesh),
+      'Sweeping a held beam to fresh plaster must open it on the next pulse');
+    assert(nextPanel.fragments.some(piece => field.debris.some(shard => shard.mesh.geometry === piece.geometry && shard.body.world)),
+      'The second impact also releases physical wall fragments');
+    beam.reset();
+    field.dispose(); cube.dispose(); material.dispose();
+  }
   physics.dispose(); resources.forEach(resource => resource.dispose()); monitor.geometry.dispose(); monitor.material.dispose();
   assert.equal(physics.world.bodies.length, 0);
   assert.equal(failures.length, 0, failures[0]);

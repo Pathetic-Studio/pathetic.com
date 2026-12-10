@@ -5,7 +5,6 @@ import { ICED_LATTE, type Resource } from "./weapons";
 import {
   CUP,
   ICE_COUNT,
-  ICE_SIZE,
   STRAW_HALF_LENGTH,
   LatteCup,
   iceGeometry,
@@ -230,7 +229,6 @@ export class LatteEffects {
     const floor = root.position.y + velocity.y * dt <= CUP.half;
     root.rotateX(dt * 0.55);
     root.rotateZ(dt * 0.24);
-    root.scale.lerp(this.size.setScalar(1), -Math.expm1(-dt * 14));
     if (!hit && !floor) {
       root.position.addScaledVector(velocity, dt);
       root.updateMatrixWorld(true);
@@ -273,10 +271,7 @@ export class LatteEffects {
       const bounced = piece.hitAt >= 0;
       const afterHit = bounced ? piece.age - piece.hitAt : 0;
       piece.v.y -= (bounced ? 9 : 2.1) * dt;
-      const physical = piece.straw ? 1 : ICE_SIZE;
-      const size =
-        THREE.MathUtils.lerp(piece.scale, physical, Math.min(1, piece.age * 8)) *
-        (1 - THREE.MathUtils.smoothstep(afterHit, 0.22, 0.48));
+      const size = piece.scale;
       this.pose.quaternion.copy(piece.rotation);
       if (piece.straw) {
         this.pose.quaternion.slerp(piece.along, Math.min(1, piece.age * 10));

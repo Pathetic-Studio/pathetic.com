@@ -39,7 +39,9 @@ try {
   let coarsePointer = false;
   const canvas = { clientWidth: 1600, clientHeight: 900, ownerDocument: { defaultView: { matchMedia: () => ({ get matches() { return coarsePointer; } }) } } };
   const renderer = { domElement: canvas, initTexture() {}, async compileAsync() { compilations++; } };
-  const bird = new PigeonFlyby(scene, renderer, resources, (x, z) => { terrainQueries++; return terrainHeight(x, z); });
+  const cues = [];
+  const bird = new PigeonFlyby(scene, renderer, resources, (x, z) => { terrainQueries++; return terrainHeight(x, z); },
+    undefined, cue => cues.push(cue));
   for (let wait = 0; wait < 20 && !bird.snapshot().loaded; wait++) await new Promise(resolve => setImmediate(resolve));
   assert(bird.snapshot().loaded, bird.snapshot().error ?? 'Pigeon should load asynchronously');
   assert(bird.snapshot().deadPose, 'The authored Dead pose must be available');
@@ -53,8 +55,9 @@ try {
     ray.setFromCamera(new THREE.Vector2(x / canvas.clientWidth * 2 - 1, 1 - y / canvas.clientHeight * 2), camera);
     return ray;
   };
-  bird.update(3.5, 1 / 60, camera, true, false);
-  let pickTime = 3.5 + bird.duration * .3;
+  const firstFlight = bird.nextPass;
+  bird.update(firstFlight, 1 / 60, camera, true, false);
+  let pickTime = firstFlight + bird.duration * .3;
   bird.update(pickTime, 1 / 60, camera, true, false); bird.root.updateMatrixWorld(true);
   let liveMesh; gltf.scene.traverse(object => { if (object instanceof THREE.SkinnedMesh) liveMesh = object; });
   const trianglePoint = new THREE.Vector3(), triangleVertex = new THREE.Vector3(), pixels = [];
@@ -90,6 +93,14 @@ try {
   assert(!bird.hitTest(screenRay(400, 300)));
   camera.rotation.set(0, 0, 0); camera.aspect = 1.6; camera.updateProjectionMatrix(); camera.updateMatrixWorld(true);
   canvas.clientWidth = 1600; canvas.clientHeight = 900; coarsePointer = false; bird.reset(); bird.update(0, 0, camera, true, false);
+  bird.update(bird.nextPass, 1 / 60, camera, true, false);
+  const endOfPass = bird.flightStart + bird.duration + .01;
+  bird.update(endOfPass, 1 / 60, camera, true, false);
+  const scheduled = bird.nextPass;
+  assert(scheduled - endOfPass >= 24 && scheduled - endOfPass <= 38, 'A completed pass leaves as much quiet time as a hit');
+  bird.update(endOfPass + 1, 1 / 60, camera, true, false, 8);
+  assert.equal(bird.nextPass, scheduled, 'Opening the board between passes preserves the rest interval');
+  bird.reset(); bird.update(0, 0, camera, true, false);
 
   const deadGeometry = bird.deadGeometry, deadMaterial = bird.deadMaterial;
   assert(!deadGeometry.getAttribute('skinIndex') && !deadGeometry.getAttribute('skinWeight') && Object.keys(deadGeometry.morphAttributes).length === 0, 'Corpses must be static geometry, without per-body animation');
@@ -141,7 +152,11 @@ try {
     const miss = new THREE.Raycaster(camera.position, position.clone().add(new THREE.Vector3(5, 0, 0)).sub(camera.position).normalize(), .1, 100);
     assert(!bird.hitTest(miss), 'Picking must not capture distant sky or stars');
     const flightRotation = bird.root.quaternion.clone();
+    assert.equal(cues.at(-1), 'flyby');
+    const cueCount = cues.length;
     assert(bird.triggerFall()); assert(!bird.triggerFall()); assert(!bird.hitTest(ray));
+    assert(bird.nextPass - time >= 24 && bird.nextPass - time <= 38, 'A hit leaves a quiet interval before the next bird');
+    assert.deepEqual(cues.slice(cueCount), ['impact'], 'A confirmed hit makes one impact sound');
     assert(bird.corpses[kill].pose.quaternion.angleTo(flightRotation) < 1e-7, 'Dying must keep the live bird heading without an extra turn');
     snapshot = bird.snapshot();
     assert.equal(snapshot.corpseCount, kill + 1); assert.equal(snapshot.liveVisible, false);

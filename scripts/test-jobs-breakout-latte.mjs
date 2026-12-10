@@ -10,7 +10,7 @@ const root = fileURLToPath(new URL('../', import.meta.url));
 const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'jobs-latte-'));
 try {
   await fs.symlink(path.join(root, 'node_modules'), path.join(temp, 'node_modules'), 'dir');
-  for (const name of ['weapons', 'latte-cup', 'latte-effects']) {
+  for (const name of ['weapon-options', 'weapons', 'latte-cup', 'latte-effects']) {
     const source = await fs.readFile(path.join(root, 'components/jobs/breakout', name + '.ts'), 'utf8');
     const compiled = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2020 } });
     await fs.writeFile(path.join(temp, name + '.mjs'), compiled.outputText.replace(/from "\.\/([^"]+)"/g, 'from "./$1.mjs"'));

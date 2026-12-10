@@ -24,4 +24,24 @@ export const OFFICE_MATERIAL_CUES = {
     knock: { offsets: [23.940, 24.370, 24.800], duration: 0.37 },
     fracture: { offsets: [25.230, 25.930, 26.630], duration: 0.64 },
   },
+  casing: {
+    knock: { offsets: [27.330, 27.790, 28.250], duration: 0.4 },
+    fracture: { offsets: [28.710, 29.400, 30.090], duration: 0.63 },
+  },
+  partition: {
+    knock: { offsets: [30.780, 31.240, 31.700], duration: 0.4 },
+    fracture: { offsets: [32.160, 32.980, 33.800], duration: 0.76 },
+  },
 } as const;
+
+export const CRT_RAT_CUES = {
+  reveal: { offsets: [34.620], duration: 0.90 },
+  teleport: { offsets: [35.580], duration: 0.46 },
+} as const;
+
+export const PIZZA_CUES = {
+  pepperoni: { offsets: [36.100, 36.350, 36.600], duration: 0.19 },
+  slice: { offsets: [36.850, 37.350, 37.850], duration: 0.44 },
+} as const;
+
+export const STAR_BEAM_CUE = { offset: 38.350, ignition: 0.24, duration: 4.4 } as const;

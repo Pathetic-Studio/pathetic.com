@@ -25,7 +25,6 @@ export class WeaponPickup {
   private endScale = new THREE.Vector3();
   private controlA = new THREE.Vector3();
   private controlB = new THREE.Vector3();
-  private decomposedDestination = new THREE.Matrix4();
 
   get active() { return this.object !== null; }
 
@@ -62,15 +61,7 @@ export class WeaponPickup {
     // Clear the desktop before turning the barrel/hammer upright.
     const turn = THREE.MathUtils.smootherstep(this.progress, .16, 1);
     object.quaternion.slerpQuaternions(this.startRotation, this.endRotation, turn);
-    object.scale.lerpVectors(this.startScale, this.endScale, t);
-    object.matrix.compose(object.position, object.quaternion, object.scale);
-    // Different world/FPS camera lenses introduce a small affine correction.
-    // Retain that residual instead of losing it during TRS decomposition, so
-    // every barrel vertex lines up with the held model at the handoff.
-    this.decomposedDestination.compose(this.endPosition, this.endRotation, this.endScale);
-    for (const i of [0, 1, 2, 4, 5, 6, 8, 9, 10]) {
-      object.matrix.elements[i] += (destination.elements[i] - this.decomposedDestination.elements[i]) * t;
-    }
+    object.matrix.compose(object.position, object.quaternion, this.startScale);
     object.matrixWorldNeedsUpdate = true;
   }
 

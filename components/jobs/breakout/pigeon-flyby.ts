@@ -87,7 +87,8 @@ export class PigeonFlyby {
   private starContactParts = new WeakMap<THREE.BufferGeometry, THREE.Vector3[][]>();
 
   constructor(private scene: THREE.Scene, private renderer: THREE.WebGLRenderer, resources: Resource[], private groundHeight: (x: number, z: number) => number = () => 0,
-    private compileScene: (scene: THREE.Scene, camera: THREE.Camera, target?: THREE.Scene) => Promise<unknown> = (scene, camera, target) => renderer.compileAsync(scene, camera, target)) {
+    private compileScene: (scene: THREE.Scene, camera: THREE.Camera, target?: THREE.Scene) => Promise<unknown> = (scene, camera, target) => renderer.compileAsync(scene, camera, target),
+    private sound?: (cue: "flyby" | "impact", position: THREE.Vector3) => void) {
     this.pointerQuery = renderer.domElement?.ownerDocument?.defaultView?.matchMedia?.("(pointer: coarse)") ?? null;
     this.root.name = "Pigeon fly-by"; this.root.visible = false; this.staging.add(this.root);
     resources.push({ dispose: () => {
@@ -298,6 +299,11 @@ export class PigeonFlyby {
     this.from.copy(this.target).addScaledVector(this.right, extent * side);
     this.to.copy(this.target).addScaledVector(this.right, -extent * side).addScaledVector(this.up, close ? halfHeight * .1 : .6);
     this.mixer?.setTime(Math.random() * .3); this.root.visible = true;
+    this.sound?.("flyby", this.from);
+  }
+
+  private scheduleNextPass(time: number) {
+    this.nextPass = time + 24 + Math.random() * 14;
   }
 
   /** Cache the pixels about to be rendered, including a brief moving-target grace. */
@@ -442,7 +448,8 @@ export class PigeonFlyby {
     this.ensureCapacity(this.corpses.length); this.batchDirty = true; this.syncCorpses();
     this.root.visible = false; this.flightStart = -1;
     this.pickFrames.length = 0;
-    this.nextPass = this.currentTime + 2.5 + Math.random() * 1.5;
+    this.scheduleNextPass(this.currentTime);
+    this.sound?.("impact", pose.position);
     return true;
   }
 
@@ -638,9 +645,10 @@ export class PigeonFlyby {
       this.syncCorpses(); return;
     }
     if (!this.active || this.nearBoard !== (boardDepth !== undefined)) {
+      if (!this.active) this.nextPass = time + (boardDepth !== undefined ? 4.5 : 6);
+      else if (this.flightStart >= 0) this.scheduleNextPass(time);
       this.active = true; this.nearBoard = boardDepth !== undefined;
       this.root.visible = false; this.flightStart = -1; this.pickFrames.length = 0;
-      this.nextPass = time + (this.nearBoard ? 1.8 : 3.5);
     }
     if (!this.loaded || this.disposed) return;
     if (!this.prepared) {
@@ -661,7 +669,7 @@ export class PigeonFlyby {
     if (this.flightStart < 0 && time >= this.nextPass) this.launch(time, camera, boardDepth);
     if (this.flightStart < 0) return;
     const progress = (time - this.flightStart) / this.duration;
-    if (progress >= 1) { this.root.visible = false; this.flightStart = -1; this.pickFrames.length = 0; this.nextPass = time + 18 + Math.random() * 12; return; }
+    if (progress >= 1) { this.root.visible = false; this.flightStart = -1; this.pickFrames.length = 0; this.scheduleNextPass(time); return; }
     this.root.position.lerpVectors(this.from, this.to, progress).addScaledVector(this.up, Math.sin(progress * Math.PI) * this.flightArc);
     this.direction.copy(this.to).sub(this.from).addScaledVector(this.up, Math.cos(progress * Math.PI) * Math.PI * this.flightArc);
     this.root.lookAt(this.target.copy(this.root.position).add(this.direction));

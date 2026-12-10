@@ -1,9 +1,11 @@
 import * as THREE from "three";
-import { Box, Vec3, type Body } from "cannon-es";
+import { Box, Vec3, type Body, type ContactEquation } from "cannon-es";
 import { createMonitorTexture } from "../office-visuals";
 import type { OfficeDestruction, PropShard } from "./destruction";
 import { fractureGeometry } from "./fracture-geometry";
 import { cutCrtHousing } from "./crt-housing";
+import { MonitorWorkshop, type RatSound } from "./monitor-workshop";
+import { CrtContents } from "./crt-contents";
 import type { Resource } from "./weapons";
 
 export class OfficeMonitor {
@@ -14,9 +16,11 @@ export class OfficeMonitor {
   private screen: THREE.MeshBasicMaterial;
   private texture: THREE.VideoTexture;
   private poster: THREE.Texture;
+  private workshop: MonitorWorkshop;
+  private contents: CrtContents;
   private frontGlass?: { mesh: THREE.Mesh; parent: THREE.Object3D; shape: Box; offset: Vec3 };
 
-  constructor(model: THREE.Group, mount: THREE.Group, layout: { tableY: number; monitorZ: number }, physics: OfficeDestruction, resources: Resource[]) {
+  constructor(model: THREE.Group, mount: THREE.Group, layout: { tableY: number; monitorZ: number }, physics: OfficeDestruction, resources: Resource[], ratSound?: RatSound) {
     const video = this.video;
     video.defaultMuted = video.muted = video.playsInline = video.loop = true;
     video.preload = "metadata";
@@ -52,7 +56,10 @@ export class OfficeMonitor {
       pane.geometry.computeBoundingBox();
       opening.copy(pane.geometry.boundingBox!).applyMatrix4(toBody(pane));
     }
-    const glass = new THREE.MeshStandardMaterial({ color: 0x21323a, roughness: .2, metalness: .22, side: THREE.DoubleSide });
+    const glass = new THREE.MeshStandardMaterial({
+      color: 0x839c9a, emissive: 0x182225, roughness: .13, metalness: .32, side: THREE.DoubleSide,
+      transparent: true, opacity: .54, depthWrite: false, forceSinglePass: true,
+    });
     resources.push(glass);
     const splinters: PropShard[] = [], panels: PropShard[] = [], walls: THREE.Box3[] = [];
     for (const child of surfaces) {
@@ -67,12 +74,12 @@ export class OfficeMonitor {
         const surface = new THREE.Mesh(child.geometry, original);
         surface.matrixAutoUpdate = false;
         surface.matrix.copy(toBody(child)); surface.matrixWorldNeedsUpdate = true;
-        const pieces = fractureGeometry(surface, 6, true);
+        const pieces = fractureGeometry(surface, 9, true);
         for (const piece of pieces) {
           const mesh = new THREE.Mesh(piece.geometry, glass);
           mesh.name = "CRT glass shard"; mesh.castShadow = mesh.receiveShadow = true;
           piece.hull.dispose(); resources.push(piece.geometry);
-          const outOfBezel = new THREE.Vector3(piece.center.x * .32, .18, 2.7);
+          const outOfBezel = new THREE.Vector3(piece.center.x * 1.5, .23, 3.1);
           splinters.push(physics.preparePropShard(mesh, piece.center, piece.shape, 1.6 / pieces.length, outOfBezel, "glass"));
         }
       } else {
@@ -84,17 +91,23 @@ export class OfficeMonitor {
           const offset = piece.center.clone().negate();
           const contacts = piece.walls.map(box => box.clone().translate(offset));
           resources.push(piece.geometry);
-          panels.push(physics.preparePropShard(mesh, piece.center, contacts, 6.4 / pieces.length));
+          panels.push(physics.preparePropShard(mesh, piece.center, contacts, 6.4 / pieces.length, undefined, "casing"));
         }
       }
     }
-    this.body = physics.addProp(mount, size.multiplyScalar(.5), 8, walls);
+    this.body = physics.addProp(mount, size.multiplyScalar(.5), 8, walls, "casing");
     if (pane?.parent) {
       const center = opening.getCenter(new THREE.Vector3()), half = opening.getSize(new THREE.Vector3()).multiplyScalar(.5);
       const shape = new Box(new Vec3(half.x, half.y, half.z)), offset = new Vec3(center.x, center.y, center.z);
       this.frontGlass = { mesh: pane, parent: pane.parent, shape, offset };
       this.body.addShape(shape, offset);
     }
+    this.workshop = new MonitorWorkshop(opening, resources, ratSound);
+    // The cabinet receives the second blow through the opening. Loose pieces
+    // acquire their own pickable meshes once they leave the monitor.
+    this.workshop.root.raycast = () => false;
+    mount.add(this.workshop.root);
+    this.contents = new CrtContents(mount, this.workshop.root, physics, this.body, splinters, resources);
     const wholeMonitor = [...splinters, ...panels];
     physics.onPropImpact(this.body, (point, direction, power, surface) => {
       const intact = !this.broken, pane = this.frontGlass;
@@ -105,13 +118,30 @@ export class OfficeMonitor {
         if (pane) { pane.mesh.removeFromParent(); this.body.removeShape(pane.shape); }
       }
       if (surface === pane?.mesh) {
+        this.workshop.reveal();
+        this.body.addEventListener("collide", this.knock);
+        this.contents.openScreen(point, direction, power);
         physics.shatterProp(this.body, splinters, point, direction, power, { keepSource: true });
       } else {
+        this.contents.unseatTerminal(point, direction, power);
+        this.body.removeEventListener("collide", this.knock);
+        this.workshop.breakHousing(mount.parent);
         physics.shatterProp(this.body, intact ? wholeMonitor : panels, point, direction, power);
       }
       return intact;
-    });
+    }, true, this.scare);
   }
+
+  private scare = () => {
+    this.body.removeEventListener("collide", this.knock);
+    this.workshop.teleport();
+  };
+
+  private knock = ({ body, contact }: { body: Body; contact: ContactEquation }) => {
+    // A dropped object can also rattle the open cabinet. Disregard resting
+    // contacts and the light glass/desk trinkets ejected by the reveal itself.
+    if (body.mass >= .2 && contact.getImpactVelocityAlongNormal() > 1.4) this.scare();
+  };
 
   private showReel = () => { this.screen.map = this.texture; this.screen.needsUpdate = true; };
   private showPoster = () => { this.screen.map = this.poster; this.screen.needsUpdate = true; };
@@ -122,8 +152,18 @@ export class OfficeMonitor {
 
   pause() { this.video.pause(); }
 
+  update(dt: number, camera: THREE.Camera, reducedMotion: boolean, pointer: THREE.Vector2 | null = null) {
+    if (this.broken) {
+      this.workshop.update(dt, camera, reducedMotion, pointer);
+      this.contents.update(dt);
+    }
+  }
+
   reset() {
     this.broken = false;
+    this.body.removeEventListener("collide", this.knock);
+    this.contents.reset();
+    this.workshop.reset();
     const pane = this.frontGlass;
     if (pane && !pane.mesh.parent) {
       pane.parent.add(pane.mesh);
@@ -134,6 +174,8 @@ export class OfficeMonitor {
   }
 
   disposeMedia() {
+    this.body.removeEventListener("collide", this.knock);
+    this.workshop.reset();
     this.pause();
     this.video.removeEventListener("loadeddata", this.showReel);
     this.video.removeEventListener("error", this.showPoster);

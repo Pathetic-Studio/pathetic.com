@@ -22,7 +22,7 @@ try {
  parent.position.set(1.1,1.6,-2.12);parent.rotation.set(.1,.3,.2);art.rotation.y=Math.PI/2;art.scale.setScalar(1.2);
  const circular={};circular.self=circular;art.userData.propBody=circular;mesh.userData.propBody=circular;
  let disposals=0;geometry.addEventListener('dispose',()=>disposals++);material.addEventListener('dispose',()=>disposals++);
- const pickup=new WeaponPickup(),target=new THREE.Matrix4().compose(new THREE.Vector3(0,2.6,1.8),new THREE.Quaternion().setFromEuler(new THREE.Euler(-.1,0,.2)),new THREE.Vector3(1.05,1.05,1.05));
+ const pickup=new WeaponPickup(),target=new THREE.Matrix4().compose(new THREE.Vector3(0,2.6,1.8),new THREE.Quaternion().setFromEuler(new THREE.Euler(-.1,0,.2)),art.scale);
  for(const heavy of [false,true])for(const fps of [30,60,120]) {
   pickup.begin(art,scene,10,heavy);const initial=new THREE.Matrix4();pickup.copyPose(initial);
   assert(initial.elements.every((value,i)=>Math.abs(value-art.matrixWorld.elements[i])<1e-10),'Pickup starts at the exact visible desk pose');
@@ -32,6 +32,7 @@ try {
   const duration=heavy?.78:.62;
   for(let elapsed=1/fps;elapsed<duration;elapsed+=1/fps){
    pickup.update(10+elapsed,target);assert(pickup.active);
+   assert(new THREE.Vector3().setFromMatrixScale(pickup.object.matrix).distanceTo(art.scale)<1e-8,'The rigid item retains its desk size throughout the pickup');
    const position=pickup.object.position;largestStep=Math.max(largestStep,position.distanceTo(previous));
    assert(position.y>=1.5,'Pickup lift stays clear of the desktop');
    assert(position.toArray().every(Number.isFinite));previous.copy(position);
@@ -44,27 +45,28 @@ try {
  pickup.begin(art,scene,0,false);pickup.update(.2,target);const interrupted=new THREE.Matrix4();assert(pickup.copyPose(interrupted),'Right-click drop can use the current animated pose');
  pickup.cancel();assert(!pickup.active);assert.equal(disposals,0,'Cancelling cannot dispose shared weapon resources');
  pickup.begin(art,scene,0,true);pickup.begin(art,scene,.1,false);assert.equal(scene.children.length,2,'Rapid switching keeps at most one temporary model');pickup.cancel();
- for(const [worldFov,heldFov,aspect] of [[62,55,1.5],[78,65,.48],[78,65,1.33]]) {
+ for(const [worldFov,aspect] of [[62,1.5],[78,.48],[78,1.33]]) {
   const camera=new THREE.PerspectiveCamera(worldFov,aspect,.06,450);
   camera.position.set(.1,2.85,2.6);camera.rotation.set(-.2,.14,.02);
-  const weaponScene=new THREE.Scene(),weaponCamera=new THREE.PerspectiveCamera(heldFov,aspect,.03,10),held=new THREE.Group(),model=new THREE.Group();
+  const weaponScene=new THREE.Scene(),weaponCamera=new THREE.PerspectiveCamera(worldFov,aspect,.03,10),held=new THREE.Group(),model=new THREE.Group();
   weaponScene.add(weaponCamera);weaponCamera.add(held);held.add(model);
+  model.scale.copy(art.scale);
   held.position.set(0,-.14,-.72);held.rotation.set(.1,.25,-.1);
   const context={camera,weaponCamera,weaponScene,weapon:'pistol',toolModels:new Map([['pistol',model]])};
-  const destination=BreakoutEngine.prototype.heldToolWorldPose.call(context,new THREE.Matrix4(),true);
+  const destination=BreakoutEngine.prototype.heldToolWorldPose.call(context,new THREE.Matrix4());
   pickup.begin(art,scene,0,false);
   for(let time=0;time<.62;time+=1/60) {
    pickup.update(time,destination);
-   assert(pickup.object.matrix.determinant()>.01,'Lens correction must not flatten or invert the weapon during pickup');
+   assert(pickup.object.matrix.determinant()>.01,'The weapon must retain its handedness during pickup');
   }
   pickup.update(.62-1e-7,destination);
   const actual=new THREE.Matrix4();pickup.copyPose(actual);
-  assert(actual.elements.every((value,i)=>Math.abs(value-destination.elements[i])<1e-10),'The final pose must retain the exact camera-space shear, not only decomposed rotation/scale');
+  assert(actual.elements.every((value,i)=>Math.abs(value-destination.elements[i])<1e-10),'The final pose meets the first-person model at the same size and orientation');
   for(const x of [-.1,.1])for(const y of [-.15,.15])for(const z of [-.29,.29]) {
    const vertex=new THREE.Vector3(x,y,z);
    const expected=vertex.clone().applyMatrix4(model.matrixWorld).project(weaponCamera);
    const projected=vertex.applyMatrix4(actual).project(camera);
-   assert(Math.hypot(expected.x-projected.x,expected.y-projected.y)<1e-9,`Every barrel corner must match the FPS projection at ${worldFov}/${heldFov} degrees, aspect ${aspect}`);
+   assert(Math.hypot(expected.x-projected.x,expected.y-projected.y)<1e-9,`Every barrel corner must match the FPS projection at ${worldFov} degrees, aspect ${aspect}`);
   }
   pickup.cancel();
  }

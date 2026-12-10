@@ -6,6 +6,7 @@ import { createLandscape } from "./landscape";
 import { createJobStarShape } from "../office-visuals";
 import { applyOfficeFinish } from "./office-finish";
 import { OFFICE_LIGHT_PANELS, OFFICE_CEILING_HEIGHT } from "./lighting";
+import { prepareCeilingNest } from "./ceiling-nest";
 export { terrainHeight } from "./landscape";
 
 export function buildEnvironment(scene: THREE.Scene, physics: OfficeDestruction, resources: Resource[], compact: boolean) {
@@ -51,6 +52,7 @@ export function buildEnvironment(scene: THREE.Scene, physics: OfficeDestruction,
   const lightMat = track(new THREE.MeshStandardMaterial({ color: 0xc5c1ae, emissive: 0xffedcf, emissiveMap: lightTexture, emissiveIntensity: 1.4, roughness: .78 }));
   lightMat.shadowSide = THREE.FrontSide;
   const lampFrame = material(0x8e8e83, .62, .15);
+  const brokenDiffuser = material(0xc9c9b7, .78);
   const fixtures: THREE.Object3D[] = new Array(OFFICE_LIGHT_PANELS.length);
   const plainTiles: THREE.Mesh[] = [];
   const tileProxy = track(new THREE.MeshBasicMaterial({ visible: false }));
@@ -81,7 +83,12 @@ export function buildEnvironment(scene: THREE.Scene, physics: OfficeDestruction,
       tile.name = `Ceiling ${x},${z}`;
     }
     const body = physics.addStaticBox(new THREE.Vector3(px, OFFICE_CEILING_HEIGHT, pz), new THREE.Vector3(width / 2, .05, depth / 2));
-    physics.addFracturableMesh(tile, { kind: fixtureIndex !== -1 ? "metal" : "plaster", body, strength: 2, ...(fixtureIndex !== -1 ? { pieces: 4 } : {}) });
+    const lit = fixtureIndex !== -1;
+    const spillNest = x === 3 && z === -5 ? prepareCeilingNest(physics, body, resources) : undefined;
+    physics.addFracturableMesh(tile, {
+      kind: lit ? "metal" : "plaster", body, strength: 2, pieces: lit ? 4 : 6,
+      suspendedTile: { brokenMaterial: lit ? brokenDiffuser : undefined, onOpen: spillNest },
+    });
     if (fixtureIndex === -1) {
       // The original tile remains pickable; its prepared fragments already
       // own the visible plaster material and take over when it breaks.

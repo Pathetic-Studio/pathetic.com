@@ -6,7 +6,6 @@ const ROLL = new THREE.Vector3(0, 0, 1);
 const UP = new THREE.Vector3(0, 1, 0);
 const STRIKE_REACH = 15;
 const REST_DEPTH = 1.45;
-const REST_SCALE = .9;
 
 type Stage = "ready" | "striking" | "returning";
 
@@ -29,16 +28,19 @@ export class CursorHammer {
   private normalMatrix = new THREE.Matrix3();
   private right = new THREE.Vector3();
   private swingRight = new THREE.Vector3();
+  private cameraBack = new THREE.Vector3();
+  private aimTrail = new THREE.Vector2();
+  private dragX = 0;
+  private dragY = 0;
   private up = new THREE.Vector3();
   private side = new THREE.Vector3();
   private basis = new THREE.Matrix4();
   private home = new THREE.Vector3();
   private homeRotation = new THREE.Quaternion();
-  private homeScale = REST_SCALE;
+  private toolScale = .78;
   private restAngles = new THREE.Euler(0, 0, 0, "YXZ");
   private startFace = new THREE.Vector3();
   private startRotation = new THREE.Quaternion();
-  private startScale = REST_SCALE;
   private endRotation = new THREE.Quaternion();
   private twist = new THREE.Quaternion();
   private offset = new THREE.Vector3();
@@ -62,7 +64,9 @@ export class CursorHammer {
     if (this.tool === "hammer") this.useTool("hammer");
   }
 
-  useTool(tool: MeleeTool, template?: THREE.Group) {
+  useTool(tool: MeleeTool, template?: THREE.Group, scale = tool === "hammer" ? .78 : 1) {
+    this.toolScale = scale;
+    this.root.scale.setScalar(scale);
     let art = this.models.get(tool);
     if (!art) {
       art = template?.clone(true) ?? createWeapon(tool, this.resources);
@@ -91,7 +95,6 @@ export class CursorHammer {
   private rememberPose() {
     this.facePosition(this.startFace);
     this.startRotation.copy(this.root.quaternion);
-    this.startScale = this.root.scale.x;
   }
 
   swing(aim: THREE.Raycaster) {
@@ -117,8 +120,8 @@ export class CursorHammer {
     // Sample a motion once per swing. Stepping around the circle keeps two
     // consecutive clicks from accidentally drawing the same arc.
     this.swingPhase = (this.swingPhase + 2.4 + (Math.random() - .5) * .65) % (Math.PI * 2);
-    this.sweep = Math.sin(this.swingPhase);
-    this.lift = 1.20 + .18 * Math.cos(this.swingPhase);
+    this.sweep = THREE.MathUtils.clamp(Math.sin(this.swingPhase) + this.dragX * .85, -1.2, 1.2);
+    this.lift = 1.20 + .2 * Math.cos(this.swingPhase) + this.dragY * .13;
     const bat = this.tool === "bat";
     this.strikeTime = (bat ? .224 : .20) * (.93 + .14 * Math.random());
     this.returnTime = (bat ? .34 : .29) * (.89 + .22 * Math.random());
@@ -131,33 +134,33 @@ export class CursorHammer {
     const halfWidth = halfHeight * camera.aspect;
     this.offset.copy(aim.ray.direction).transformDirection(camera.matrixWorldInverse);
     const x = THREE.MathUtils.clamp(this.offset.x, -.8, .8), y = THREE.MathUtils.clamp(this.offset.y, -.65, .65);
-    this.offset.set(Math.min(halfWidth * .44, .63) + halfWidth * .055 * x, halfHeight * (-.015 + y * .07), -REST_DEPTH);
+    if (!this.hasAim) this.aimTrail.set(x, y);
+    const lag = Math.exp(-(this.tool === "bat" ? 8 : 11) * dt);
+    this.aimTrail.set(x + (this.aimTrail.x - x) * lag, y + (this.aimTrail.y - y) * lag);
+    this.dragX = THREE.MathUtils.clamp(x - this.aimTrail.x, -.55, .55);
+    this.dragY = THREE.MathUtils.clamp(y - this.aimTrail.y, -.45, .45);
+    this.offset.set(Math.min(halfWidth * .44, .63) + halfWidth * .08 * this.aimTrail.x, halfHeight * (-.015 + this.aimTrail.y * .10), -REST_DEPTH);
     this.offset.applyQuaternion(camera.quaternion);
     const distance = this.offset.length();
     // Retract the held model when walking right up to a real surface.
     this.clearance.set(camera.position, this.right.copy(this.offset).divideScalar(distance));
     const blocker = this.physics.closestHit(this.clearance, distance + .22);
     const room = blocker ? THREE.MathUtils.clamp((blocker.distance - .22) / distance, .18, 1) : 1;
-    this.homeScale = REST_SCALE * room;
     this.home.copy(camera.position).addScaledVector(this.offset, room);
-    this.restAngles.set(-.21 - y * .09, -.39 + x * .13, .36 - x * .09);
+    this.restAngles.set(-.21 - y * .09 + this.dragY * .30, -.39 + x * .13 - this.dragX * .23, .36 - x * .09 + this.dragX * .46);
     this.homeRotation.copy(camera.quaternion).multiply(this.twist.setFromEuler(this.restAngles));
     if (this.stage === "ready") {
       const follow = this.hasAim ? 1 - Math.exp(-24 * dt) : 1;
       this.root.position.lerp(this.home, follow);
       this.root.quaternion.slerp(this.homeRotation, follow);
-      this.root.scale.setScalar(THREE.MathUtils.lerp(this.root.scale.x, this.homeScale, follow));
     }
   }
 
-  private setFacePose(end: THREE.Vector3, rotation: THREE.Quaternion, scale: number, progress: number, arc: number, sweep: number, roll: number) {
-    const bend = 4 * progress * (1 - progress);
-    this.root.quaternion.slerpQuaternions(this.startRotation, rotation, progress);
-    this.root.quaternion.multiply(this.twist.setFromAxisAngle(ROLL, roll * bend));
-    this.root.scale.setScalar(THREE.MathUtils.lerp(this.startScale, scale, progress));
-    this.root.position.lerpVectors(this.startFace, end, progress);
-    this.root.position.y += arc * bend;
-    this.root.position.addScaledVector(this.swingRight, sweep * bend);
+  private setFacePose(end: THREE.Vector3, rotation: THREE.Quaternion, travel: number, turn: number, roll: number, followThrough = 0) {
+    this.root.quaternion.slerpQuaternions(this.startRotation, rotation, turn);
+    this.root.quaternion.multiply(this.twist.setFromAxisAngle(ROLL, roll));
+    if (followThrough) this.root.quaternion.premultiply(this.twist.setFromAxisAngle(this.normal, followThrough));
+    this.root.position.lerpVectors(this.startFace, end, travel);
     this.root.position.sub(this.offset.copy(this.face).multiplyScalar(this.root.scale.x).applyQuaternion(this.root.quaternion));
   }
 
@@ -179,10 +182,18 @@ export class CursorHammer {
     const t = THREE.MathUtils.clamp(elapsed / this.strikeTime, 0, 1);
     // Accelerate out of the near pose and arrive on contact, without slowing
     // to a stop just before the hit. Give the shaft clearance over the desk.
-    const progress = t * t * (1.42 - .42 * t);
+    const travel = t * t * t * (1.5 - .5 * t);
+    const bend = 4 * travel * (1 - travel);
+    // The grip draws back while the head is still near the camera. The wrist
+    // then turns ahead of the head, keeping the selected face exact at contact.
+    const windup = Math.sin(Math.PI * Math.min(1, t / .55)) ** 2;
+    const turn = travel + (1 - travel) * t * .42;
     const arc = Math.min(.76, this.startFace.distanceTo(this.point) * .14);
-    this.setFacePose(this.point, this.endRotation, REST_SCALE, progress, arc * (this.lift + (low ? .22 : 0)),
-      this.sweep * arc * (bat ? .72 : .53), (bat ? -.85 : -.61) + this.sweep * .48 * (1 - progress));
+    const roll = ((bat ? -.85 : -.61) + this.sweep * .48 * (1 - travel)) * bend;
+    this.setFacePose(this.point, this.endRotation, travel, turn, roll + windup * ((bat ? .60 : .47) - this.sweep * .21));
+    this.root.position.y += arc * bend * (this.lift + (low ? .22 : 0)) + .035 * windup;
+    this.root.position.addScaledVector(this.cameraBack, windup * (bat ? .19 : .14));
+    this.root.position.addScaledVector(this.swingRight, this.sweep * (arc * bend * (bat ? .72 : .53) - .10 * windup));
     if (t < 1) return;
     const target = this.target;
     this.target = null; this.stage = "returning"; this.started = this.time; this.rememberPose();
@@ -203,16 +214,29 @@ export class CursorHammer {
     this.previous.copy(this.root.position); this.previousRotation.copy(this.root.quaternion);
     this.updateHome(camera, aim, dt);
     this.hasAim = true;
-    if (this.stage !== "ready") this.swingRight.setFromMatrixColumn(camera.matrixWorld, 0);
+    if (this.stage !== "ready") {
+      this.swingRight.setFromMatrixColumn(camera.matrixWorld, 0);
+      this.cameraBack.setFromMatrixColumn(camera.matrixWorld, 2);
+    }
     if (this.stage === "striking") this.advanceStrike(camera);
     else if (this.stage === "returning") {
-      const t = THREE.MathUtils.smootherstep(time - this.started, 0, this.returnTime);
+      const t = THREE.MathUtils.clamp((time - this.started) / this.returnTime, 0, 1);
+      const travel = THREE.MathUtils.smoothstep(t, 0, 1);
+      const bend = 4 * travel * (1 - travel);
       // Keep following the camera during recovery, including its last frame.
-      this.point.copy(this.face).multiplyScalar(this.homeScale).applyQuaternion(this.homeRotation).add(this.home);
+      this.point.copy(this.face).multiplyScalar(this.toolScale).applyQuaternion(this.homeRotation).add(this.home);
       const arc = Math.min(.82, this.startFace.distanceTo(this.point) * .16);
-      this.setFacePose(this.point, this.homeRotation, this.homeScale, t, arc * this.lift,
-        -this.sweep * arc * .38, -.26 - this.sweep * .30);
-      if (t === 1) this.stage = "ready";
+      // Recoil off the surface before the hand unwinds. The small reverse
+      // wrist roll settles after the head, giving successive strokes overlap.
+      const rebound = Math.sin(Math.PI * Math.min(1, t / .36));
+      const settle = Math.sin(t * Math.PI * 2) * Math.sin(t * Math.PI);
+      this.setFacePose(this.point, this.homeRotation, travel, travel * (.72 + .28 * travel),
+        (-.26 - this.sweep * .30) * bend + (this.tool === "bat" ? .38 : .26) * settle,
+        this.sweep * rebound * (this.tool === "bat" ? .58 : .43));
+      this.root.position.y += arc * this.lift * bend;
+      this.root.position.addScaledVector(this.swingRight, -this.sweep * arc * .48 * bend);
+      this.root.position.addScaledVector(this.normal, .09 * rebound);
+      if (t === 1 || (t >= .81 && (this.queued || held))) this.stage = "ready";
     }
     if (this.stage === "ready" && (this.queued || held)) {
       const next = this.queued ?? aim;

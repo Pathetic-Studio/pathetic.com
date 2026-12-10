@@ -1,5 +1,4 @@
 import * as THREE from "three";
-import { SECTION_TITLE_SCALE } from "../../ui/text-styles";
 import { postingSource, type PostingDesign, type JobSource } from "./noticeboard-postings";
 import type { JobsSceneJob } from "../jobs-office-scene";
 
@@ -62,44 +61,21 @@ export function boardSurfaceTexture(kind: "cork" | "timber") {
   return map;
 }
 
-// Only the ink and screw heads are printed here. The actual black fascia underneath
-// catches the same daylight and shows the same grain from either side of the board.
-export function noticeboardSign(font: string, worldWidth: number, portrait: boolean) {
+// The black timber behind the two screw heads catches the scene lighting.
+export function noticeboardSign(worldWidth: number) {
   const height = 180, width = Math.round(height * worldWidth / .39);
   const ctx = surface(width, height);
   const map = texture(ctx);
   map.anisotropy = 4;
-  const title = "OPPORTUNITIES";
-  const face = `700 160px ${font}`;
-  const stretch = SECTION_TITLE_SCALE[portrait ? "mobile" : "desktop"].stretchScaleX;
-  function print() {
-    ctx.clearRect(0, 0, width, height);
+  for (const x of [28, width - 28]) {
     ctx.save();
-    ctx.font = face;
-    const ink = ctx.measureText(title);
-    const inkWidth = ink.actualBoundingBoxLeft + ink.actualBoundingBoxRight;
-    const inkHeight = ink.actualBoundingBoxAscent + ink.actualBoundingBoxDescent;
-    const fit = Math.min(height * .73 / inkHeight, (width - 150) / (inkWidth * stretch));
-    // Centre the visible capitals in the opening between the roof and timber lip.
-    ctx.translate(width / 2, height * .47);
-    ctx.scale(stretch * fit, fit);
-    ctx.fillStyle = "#fff";
-    ctx.fillText(title, (ink.actualBoundingBoxLeft - ink.actualBoundingBoxRight) / 2,
-      (ink.actualBoundingBoxAscent - ink.actualBoundingBoxDescent) / 2);
+    ctx.translate(x, height * .47);
+    const metal = ctx.createLinearGradient(-3, -5, 3, 5);
+    metal.addColorStop(0, "#c1c0ba"); metal.addColorStop(.47, "#817f79"); metal.addColorStop(1, "#4a4843");
+    ctx.fillStyle = metal; ctx.beginPath(); ctx.arc(0, 0, 5, 0, Math.PI * 2); ctx.fill();
+    ctx.rotate(x < width / 2 ? -.55 : .24); ctx.fillStyle = "#302f2e"; ctx.fillRect(-3.1, -.75, 6.2, 1.5);
     ctx.restore();
-
-    for (const x of [28, width - 28]) {
-      ctx.save();
-      ctx.translate(x, height * .47);
-      const metal = ctx.createLinearGradient(-3, -5, 3, 5);
-      metal.addColorStop(0, "#c1c0ba"); metal.addColorStop(.47, "#817f79"); metal.addColorStop(1, "#4a4843");
-      ctx.fillStyle = metal; ctx.beginPath(); ctx.arc(0, 0, 5, 0, Math.PI * 2); ctx.fill();
-      ctx.rotate(x < width / 2 ? -.55 : .24); ctx.fillStyle = "#302f2e"; ctx.fillRect(-3.1, -.75, 6.2, 1.5);
-      ctx.restore();
-    }
-    map.needsUpdate = true;
   }
-  printWithFont(map, face, title, print);
   return map;
 }
 

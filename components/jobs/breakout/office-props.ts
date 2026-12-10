@@ -29,11 +29,11 @@ export function loadOfficeProps(scene: THREE.Scene, physics: OfficeDestruction, 
     if (parent.userData.fracturable) mesh.userData.fracturable = parent.userData.fracturable;
     parent.add(mesh); return mesh;
   };
-  const register = (mesh: THREE.Mesh, kind: "wood" | "metal", pieces = 2) => {
+  const register = (mesh: THREE.Mesh, kind: "wood" | "metal", pieces = 2, sound: OfficeMaterial = kind) => {
     desk.add(mesh); mesh.updateWorldMatrix(true, true);
     // Simple panel geometry stays cheap to split and cannot bridge the open
     // centre of the desk with a convex hull of disconnected furniture parts.
-    physics.addFracturableMesh(mesh, { kind, pieces, strength: 2, blocksPlayer: true });
+    physics.addFracturableMesh(mesh, { kind, sound, pieces, strength: 2, blocksPlayer: true });
     return mesh;
   };
   const desktop = (name: string, x: number, z: number, width: number, depth: number) => {
@@ -57,7 +57,7 @@ export function loadOfficeProps(scene: THREE.Scene, physics: OfficeDestruction, 
     detail(mesh, [width + .025, .17, .15], [0, -1.005, 0]);
     detail(mesh, [.035, 2.18, .15], [-width / 2, 0, 0]);
     detail(mesh, [.035, 2.18, .15], [width / 2, 0, 0]);
-    register(mesh, "metal", 2);
+    register(mesh, "metal", 2, "partition");
   };
   for (let i = 0; i < 2; i++) {
     partition(`Cubicle back ${i + 1}`, -1.11 + i * 2.22, -2.78, 2.22, 0);
@@ -133,6 +133,7 @@ export function loadOfficeProps(scene: THREE.Scene, physics: OfficeDestruction, 
   desk.traverse(object => {
     if (object instanceof THREE.Mesh && object.geometry instanceof THREE.BoxGeometry && object.material === frame) {
       const { width, height, depth } = object.geometry.parameters;
+      object.userData.impactMaterial = "metal";
       decorationProxies.push({ mesh: object, size: new THREE.Vector3(width, height, depth), lastMatrix: new THREE.Matrix4(), slot: -1 });
     }
   });

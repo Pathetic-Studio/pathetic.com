@@ -31,8 +31,10 @@ const makeState = (compact, reducedMotion) => ({
   autoDemolition: null, starDrag: null, dragging: false, yaw: 0, pitch: -.2,
   phase: 'office', time: 0, landscapeArrival: -1, escapeStart: 0,
   escapePath: null, escapeQuaternion: new THREE.Quaternion(), stars: [], tools: [], effects: [],
-  equipment: { reset: noop }, radioSound: { currentTime: 0 }, resumeOfficeMedia: noop, pauseOfficeMedia: noop, pauseRadio: noop,
-  impactAudio: { quiet: noop },
+  equipment: { reset: noop }, radioSound: { currentTime: 0 }, resumeSceneMedia: noop, pauseOfficeMedia: noop, pauseRadio: noop,
+  impactAudio: { quiet: noop, starBeam(on) { this.sounding = on; } }, hideRadioStar: noop,
+  stopFiring: new Function(member('stopFiring').initializer.body.getText(ast)),
+  starBeam: { active: false, pulses: 0, stop() { this.active = false; }, reset() { this.pulses = 0; } },
   physics: { reset: noop, openExit: noop, clearWallDebris: noop, blockedAt: () => false },
   environment: { landscape: { resetInfluence: noop }, ceiling: new THREE.Group() }, host: { dataset: {} },
   hammer: { setActive: noop, reset: noop }, pickup: { cancel: noop }, renderer: { domElement: { focus: noop } },
@@ -47,7 +49,11 @@ for (const fps of [30, 60, 120]) for (const [compact, reducedMotion] of [[false,
   for (let replay = 0; replay < 2; replay++) {
     state.parallax.set(.9, -.75);
     state.landscapeArrival = 123;
+    state.shooting = state.starBeam.active = state.impactAudio.sounding = true;
+    state.starBeam.pulses = 5;
     run(reset, state, dt);
+    assert(!state.shooting && !state.starBeam.active && !state.impactAudio.sounding && state.starBeam.pulses === 0,
+      'Resetting during a held discharge must clear beam visuals, counters and sound');
     assert.equal(state.landscapeArrival, -1, 'Reset must remove the previous arrival timer');
     assert(state.parallax.lengthSq() === 0 && state.phase === 'office', 'Reset must clear the old camera offset');
     // Start an escape with an offset from the other side of the office. Both

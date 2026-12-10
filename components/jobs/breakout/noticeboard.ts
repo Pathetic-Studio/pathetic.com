@@ -153,7 +153,7 @@ export class FieldNoticeboard {
       frame.castShadow = frame.receiveShadow = true;
       const face = new THREE.Mesh(corkGeometry(width, height), corkFace);
       face.receiveShadow = true;
-      const sign = noticeboardSign(font, width + .07, height > width);
+      const sign = noticeboardSign(width + .07);
       const plaque = new THREE.Mesh(sheet, new THREE.MeshBasicMaterial({ map: sign, toneMapped: false, transparent: true, depthWrite: false }));
       plaque.position.set(0, height / 2 + .26, .03); plaque.scale.set(width + .07, .39, 1);
       structure.add(frame, face, plaque); resources.push(frame.geometry, face.geometry, plaque.material, sign);

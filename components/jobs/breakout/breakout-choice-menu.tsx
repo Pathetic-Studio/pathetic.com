@@ -5,14 +5,14 @@ import gsap from "gsap";
 import { Button } from "@/components/ui/button";
 import styles from "./jobs-breakout.module.css";
 
-export type BreakoutMenuName = "Filter" | "View";
+export type BreakoutMenuName = "Filter" | "View" | "Weapons";
 
 type Props<T extends string> = {
   name: BreakoutMenuName;
   open: boolean;
   disabled: boolean;
   onOpenChange: (name: BreakoutMenuName, open: boolean) => void;
-} & ({ options: readonly { value: T; label: string }[]; value: T; onSelect: (value: T) => void }
+} & ({ options: readonly { value: T; label: string }[]; value: T | null; onSelect: (value: T) => void }
   | { children: ReactNode; triggerLabel: string });
 
 export function BreakoutChoiceMenu<T extends string>(props: Props<T>) {
