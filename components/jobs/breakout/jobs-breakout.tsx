@@ -264,7 +264,7 @@ export default function JobsBreakout({ jobs, radioSource, presentation, initialL
               </span>
             </div>
             <Button type="button" variant="outline" className={styles.actionButton} disabled={autoDestructDisabled}
-              onClick={() => engine.current?.autoDestruct()}>See Jobs</Button>
+              onClick={() => engine.current?.autoDestruct()}>Destroy</Button>
           </>
         )}
         <Button type="button" variant="outline" className={styles.actionButton} disabled={controlsDisabled} onClick={resetRoom}>Reset Room</Button>

@@ -106,7 +106,7 @@ function rigidPart(source: THREE.Object3D, toLocal: THREE.Matrix4, empty: THREE.
 
 export class CrtContents {
   private loose: PropShard[] = [];
-  private terminal: PropShard[] = [];
+  private mountedParts: PropShard[] = [];
   private cup: Part;
   private cupBody?: Body;
   private ceramic: PropShard[];
@@ -152,8 +152,12 @@ export class CrtContents {
     const assembly = workshop.getObjectByName("Terminal assembly");
     for (const part of assembly?.children ?? []) {
       const p = makePart(part), tube = part.name === "Phosphor tube", steel = part.name === "Steel work desk";
-      this.terminal.push(shard(p, steel ? .48 : tube ? .16 : .10, steel ? "metal" : tube ? "glass" : "plastic",
+      this.mountedParts.push(shard(p, steel ? .48 : tube ? .16 : .10, steel ? "metal" : tube ? "glass" : "plastic",
         new THREE.Vector3(p.center.x * .6, steel ? .15 : .55, steel ? .5 : 1.25)));
+    }
+    const board = workshop.getObjectByName("CRT circuit board");
+    if (board) {
+      this.mountedParts.push(shard(makePart(board), .24, "plastic", new THREE.Vector3(0, .24, .72)));
     }
   }
 
@@ -190,9 +194,9 @@ export class CrtContents {
     this.cupBody.angularVelocity.set(source.angularVelocity.x + 3, source.angularVelocity.y, source.angularVelocity.z - .9);
   }
 
-  unseatTerminal(point: THREE.Vector3, direction: THREE.Vector3, power: number) {
+  releaseMountedParts(point: THREE.Vector3, direction: THREE.Vector3, power: number) {
     if (this.ledge.visible) this.spill(point, direction, power);
-    this.physics.shatterProp(this.cabinet, this.terminal, point, direction, Math.min(power, 1.5), { keepSource: true });
+    this.physics.shatterProp(this.cabinet, this.mountedParts, point, direction, Math.min(power, 1.5), { keepSource: true });
   }
 
   // Defer the actual split until Cannon has finished solving the contact.

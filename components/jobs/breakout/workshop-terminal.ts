@@ -1,5 +1,7 @@
 import * as THREE from "three";
 import { lightWorkshopMaterial } from "./workshop-light";
+import { buildWorkshopChassis } from "./workshop-chassis";
+import { buildWorkshopCircuitBoard } from "./workshop-circuit-board";
 import { PartBuilder } from "./office-equipment";
 import type { Resource } from "./weapons";
 
@@ -77,7 +79,6 @@ export function buildWorkshopSet(
   root: THREE.Group,
   atlas: THREE.Texture,
   resources: Resource[],
-  interior: THREE.Texture,
   pantsPrint: THREE.Texture,
 ) {
   const enamel = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.67 });
@@ -110,9 +111,8 @@ export function buildWorkshopSet(
     parent.add(out);
     return out;
   };
-  // Inside the screen the liner follows the tapered CRT walls. Each plane uses
-  // its own region of the same photographed chamber; the soldered parts have depth.
-  buildCabinetLiner(root, interior, resources);
+  buildWorkshopChassis(root, resources);
+  buildWorkshopCircuitBoard(root, resources);
   batch(root, "Woven work mat", (p) => p.box([0.448, 0.006, 0.28], [-0.154, 0.003, -0.235], 0xd8c6a4, 0.002), 1);
   batch(root, "Articulated task lamp", (p) => {
     p.box([0.07, 0.085, 0.038], [0.322, 0.385, -0.459], 0x63594a, 0.006);
@@ -424,92 +424,4 @@ export function buildWorkshopSet(
     root.add(m);
   }
   resources.push(footprint, patch);
-}
-
-/** A single draw for the rear PCB, both cheeks, the ceiling and the metal floor.
- * The relief is indexed in the image's coordinates so ICs and standoffs keep
- * their silhouettes and reveal their sides as the monitor moves. */
-function buildCabinetLiner(root: THREE.Group, texture: THREE.Texture, resources: Resource[]) {
-  const positions: number[] = [],
-    uvs: number[] = [],
-    indices: number[] = [];
-  type CornerUV = [x: number, y: number, z: number, u: number, v: number];
-  const front: CornerUV[] = [
-    [-0.491, -0.014, -0.012, 0, 1],
-    [0.491, -0.014, -0.012, 1, 1],
-    [0.491, 0.768, -0.012, 1, 0],
-    [-0.491, 0.768, -0.012, 0, 0],
-  ];
-  const rear: CornerUV[] = [
-    [-0.34, -0.011, -0.532, 0.129, 0.76],
-    [0.34, -0.011, -0.532, 0.873, 0.76],
-    [0.34, 0.625, -0.532, 0.873, 0.106],
-    [-0.34, 0.625, -0.532, 0.129, 0.106],
-  ];
-  const chips = [
-    [296, 117, 405, 157],
-    [230, 217, 345, 244],
-    [274, 275, 370, 308],
-    [414, 285, 498, 311],
-  ];
-  const ramp = THREE.MathUtils.smoothstep;
-  const relief = (u: number, v: number) => {
-    const x = 700 * u,
-      y = 525 * v;
-    const board = ramp(Math.min(x - 122, 593 - x, y - 79, 367 - y), -2, 3);
-    let bump = board * 0.018;
-    for (const [x0, y0, x1, y1] of chips) bump += 0.021 * ramp(Math.min(x - x0, x1 - x, y - y0, y1 - y), -1, 3);
-    for (const [cx, cy, radius] of [
-      [232, 158, 22],
-      [476, 208, 23],
-      [138, 102, 10],
-      [578, 102, 10],
-      [579, 348, 10],
-      [135, 347, 11],
-    ]) {
-      const r = Math.hypot(x - cx, y - cy) / radius;
-      bump += 0.026 * (1 - ramp(r, 0.77, 1.07));
-    }
-    const winding = Math.hypot(x - 180, y - 244);
-    return bump + 0.034 * Math.exp(-((winding - 28) ** 2) / 95);
-  };
-  const plane = (q: CornerUV[], nx: number, ny: number, isBack = false) => {
-    const first = positions.length / 3;
-    for (let j = 0; j <= ny; j++)
-      for (let i = 0; i <= nx; i++) {
-        const t = i / nx,
-          s = j / ny;
-        const coord = (k: number) =>
-          (1 - s) * ((1 - t) * q[0][k] + t * q[1][k]) + s * ((1 - t) * q[3][k] + t * q[2][k]);
-        const u = coord(3),
-          v = coord(4);
-        positions.push(coord(0), coord(1), coord(2) + (isBack ? relief(u, v) : 0));
-        uvs.push(u, 1 - v);
-        if (i < nx && j < ny) {
-          const a = first + j * (nx + 1) + i,
-            b = a + nx + 1;
-          indices.push(a, a + 1, b, a + 1, b + 1, b);
-        }
-      }
-  };
-  plane(rear, 88, 64, true);
-  for (let i = 0; i < 4; i++) {
-    const j = (i + 1) % 4;
-    plane([front[i], front[j], rear[j], rear[i]], 4, 10);
-  }
-  const geo = new THREE.BufferGeometry();
-  geo.setIndex(indices);
-  geo.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
-  geo.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
-  geo.computeVertexNormals();
-  const material = new THREE.MeshBasicMaterial({
-    map: texture,
-    toneMapped: false,
-    side: THREE.DoubleSide,
-    color: 0xe2dcd5,
-  });
-  const liner = new THREE.Mesh(geo, material);
-  liner.name = "Recessed steel chassis and populated circuit board";
-  root.add(liner);
-  resources.push(geo, material);
 }

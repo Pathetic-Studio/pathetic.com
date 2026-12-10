@@ -51,7 +51,6 @@ export class MonitorWorkshop {
       this.root,
       texture("crt-workshop.webp"),
       resources,
-      texture("crt-interior.webp"),
       texture("rat-pants-screen.webp"),
     );
     this.shadow = this.root.getObjectByName("Rat contact shadow");

@@ -21,7 +21,7 @@ console.error = (...args) => failures.push(args.join(' '));
 const start = performance.now();
 try {
   await fs.symlink(path.join(root, 'node_modules'), path.join(temporary, 'node_modules'), 'dir');
-  for (const name of ['fracture-geometry', 'wall-fracture', 'office-finish', 'destruction', 'weapon-options', 'star-beam', 'office-props', 'stereo-waves', 'copier-print-run', 'printer-pizza', 'office-equipment', 'ceiling-nest', 'crt-housing', 'crt-contents', 'workshop-rat', 'workshop-electricity', 'workshop-light', 'workshop-terminal', 'monitor-workshop', 'office-monitor', '../office-visuals']) {
+  for (const name of ['fracture-geometry', 'wall-fracture', 'office-finish', 'destruction', 'weapon-options', 'star-beam', 'office-props', 'stereo-waves', 'copier-print-run', 'printer-pizza', 'office-equipment', 'ceiling-nest', 'crt-housing', 'crt-contents', 'workshop-rat', 'workshop-electricity', 'workshop-light', 'workshop-chassis', 'workshop-circuit-board', 'workshop-terminal', 'monitor-workshop', 'office-monitor', '../office-visuals']) {
     const source = await fs.readFile(path.join(root, 'components/jobs/breakout', `${name}.ts`), 'utf8');
     const output = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2020 } }).outputText.replace(/from "\.\/([^"]+)"/g, 'from "./$1.mjs"');
     await fs.writeFile(path.join(temporary, `${path.basename(name)}.mjs`), output.replace('from "../office-visuals"', 'from "./office-visuals.mjs"'));
@@ -818,6 +818,9 @@ try {
     assert(mug?.visible, 'The complete cup can be picked up before it lands');
     assert(!physics.debris.some(d=>d.mesh.name === 'Miniature keyboard'), 'The terminal remains mounted for the rat');
     const interior = mount.getObjectByName('Inside the CRT');
+    const circuitBoard = interior.getObjectByName('CRT circuit board');
+    assert(circuitBoard?.isMesh && !physics.debris.some(piece => piece.mesh.name === circuitBoard.name),
+      'Breaking the glass exposes the mounted circuit board');
     const operator = interior.getObjectByName('Rat operator');
     assert(interior.visible && operator.visible);
     const head = operator.getObjectByName('Rat head');
@@ -891,6 +894,10 @@ try {
     assert(ratSounds.every(event => event.point.distanceTo(mount.position) < 1.3), 'The sounds originate at the actual relocated cabinet');
     const terminalParts = ['Monitor casing','Miniature keyboard','Phosphor tube','Steel work desk'];
     assert.equal(physics.debris.filter(d => terminalParts.includes(d.mesh.name)).length,4,'The desk, terminal and tube become separate grab targets');
+    const boards = physics.debris.filter(piece => piece.mesh.name === circuitBoard.name);
+    assert.equal(boards.length, 1, 'The populated board comes loose as one piece when the case breaks');
+    const releasedBoard = boards[0].mesh.children.find(piece => piece.geometry === circuitBoard.geometry);
+    assert(releasedBoard && physics.canGrab(releasedBoard), 'The actual electronics remain on the loose, grabbable board');
     physics.hit(mug.children[0],mug.position,direction,1.4,0);
     assert(!mug.visible && physics.debris.filter(d=>d.mesh.name.startsWith('Mini mug ceramic piece')).length === 3,'The mug breaks along its irregular joins');
     assert.equal(physics.broken,1,'Breaking the miniature contents does not count as another office prop');

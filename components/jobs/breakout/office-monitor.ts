@@ -123,7 +123,7 @@ export class OfficeMonitor {
         this.contents.openScreen(point, direction, power);
         physics.shatterProp(this.body, splinters, point, direction, power, { keepSource: true });
       } else {
-        this.contents.unseatTerminal(point, direction, power);
+        this.contents.releaseMountedParts(point, direction, power);
         this.body.removeEventListener("collide", this.knock);
         this.workshop.breakHousing(mount.parent);
         physics.shatterProp(this.body, intact ? wholeMonitor : panels, point, direction, power);
