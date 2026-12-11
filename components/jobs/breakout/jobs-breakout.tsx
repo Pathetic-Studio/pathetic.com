@@ -286,7 +286,7 @@ export default function JobsBreakout({ jobs, postingColors, radioSource, present
       >
         {phase === "landscape" ? (
           <>
-            {noticeboard && boardStage === "reading" && <BreakoutChoiceMenu name="Filter" triggerLabel={filterCount ? `Filter (${filterCount})` : "Filter"}
+            {noticeboard && boardStage === "reading" && <BreakoutChoiceMenu key="noticeboard-filter" name="Filter" triggerLabel={filterCount ? `Filter (${filterCount})` : "Filter"}
               disabled={controlsDisabled} open={openMenu === "Filter" && !overlayOpen} onOpenChange={changeMenu}>
               <NoticeboardFilters filters={filters} teams={teams} count={postings.length} onChange={changeFilters} />
             </BreakoutChoiceMenu>}
@@ -303,7 +303,7 @@ export default function JobsBreakout({ jobs, postingColors, radioSource, present
           </>
         ) : (
           <>
-            {drawerMode && (phase === "office" || escaping) && <BreakoutChoiceMenu name="Weapons"
+            {drawerMode && (phase === "office" || escaping) && <BreakoutChoiceMenu key="office-drawer" name="Weapons"
               triggerImage={weaponImage(weapon ?? "hammer")}
               options={weaponOptions.filter(tool => availableTools.includes(tool.value))}
               value={weapon} disabled={controlsDisabled} open={openMenu === "Weapons"} onOpenChange={changeMenu}
