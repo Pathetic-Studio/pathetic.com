@@ -61,15 +61,6 @@
 }
 .fileDetails { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: .3rem; margin-top: -.25rem; font-size: .84rem; }
 .fileDetails button { cursor: pointer; text-decoration: underline; text-underline-offset: .15em; }
-.action {
-  justify-self: start;
-  min-height: 2.75rem;
-  padding: .5rem 1rem;
-  border: 2px solid currentColor;
-  font-weight: 700;
-  text-transform: uppercase;
-  cursor: pointer;
-}
 .action:is(:hover, :focus-visible), .dialog .close:is(:hover, :focus-visible) {
   background: var(--application-ink);
   color: var(--application-paper);

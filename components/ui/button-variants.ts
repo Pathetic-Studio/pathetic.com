@@ -1,5 +1,6 @@
 // components/ui/button-variants.ts
 import { cva, type VariantProps } from "class-variance-authority";
+import { cn } from "@/lib/utils";
 
 export const buttonVariants = cva(
   "relative inline-flex items-center justify-center gap-2 whitespace-nowrap font-sans text-sm transition-[color,box-shadow] disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg:not([class*='size-'])]:size-8 [&_svg]:shrink-0 ring-ring/10 dark:ring-ring/20 dark:outline-ring/40 outline-ring/50 focus-visible:ring-4 focus-visible:outline-1 aria-invalid:focus-visible:ring-0 cursor-pointer",
@@ -36,3 +37,12 @@ export const buttonVariants = cva(
 );
 
 export type ButtonVariantProps = VariantProps<typeof buttonVariants>;
+
+/** Matching outline actions for opening and submitting a form. */
+export function formActionButton(className?: string) {
+  return cn(
+    buttonVariants({ variant: "outline" }),
+    "h-auto min-h-11 justify-self-start whitespace-normal border-2 border-current bg-transparent text-base/5 font-bold text-inherit transition-colors focus-visible:ring-0",
+    className,
+  );
+}

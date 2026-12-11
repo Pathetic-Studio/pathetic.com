@@ -2,6 +2,7 @@
 
 import { forwardRef, type ReactNode } from "react";
 import { PortableText } from "@portabletext/react";
+import { formActionButton } from "@/components/ui/button-variants";
 import { XButton } from "@/components/ui/close-button";
 import TitleText from "@/components/ui/title-text";
 import { flipFace } from "@/components/ui/hover-flip";
@@ -26,14 +27,15 @@ function JobStarDivider() {
 }
 
 const descriptionComponents = { block: { divider: JobStarDivider } };
+const applyClass = formActionButton(styles.detailLink);
 
 export function JobApplicationAction({ job }: { job: JobsSceneJob }) {
   if (postingSource(job) === "pathetic") {
-    return <JobApplication key={job.slug} job={job} triggerClass={styles.detailLink} />;
+    return <JobApplication key={job.slug} job={job} triggerClass={applyClass} />;
   }
   if (!job.applyUrl) return null;
   const external = job.applyUrl.startsWith("http");
-  return <a className={styles.detailLink} href={job.applyUrl} target={external ? "_blank" : undefined}
+  return <a className={applyClass} href={job.applyUrl} target={external ? "_blank" : undefined}
     rel={external ? "noopener noreferrer" : undefined}>{job.applyLabel || "Apply for this role"}</a>;
 }
 

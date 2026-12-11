@@ -183,7 +183,7 @@
   position: absolute; z-index: 2; top: var(--posting-control-inset); right: var(--posting-control-inset);
 }
 .postingActions { flex: none; padding-block: 1rem var(--posting-padding); }
-.postingActions > :is(a, button) { grid-column: -2; justify-self: start; margin: 0; min-height: 40px; align-items: center; }
+.postingActions > :is(a, button) { grid-column: -2; margin: 0; }
 .postingSpread [data-close-control], .postingActions > :is(a, button) {
   background: var(--posting-panel); border-color: var(--posting-ink); color: var(--posting-ink);
 }
@@ -204,7 +204,6 @@
   .postingArtwork { display: contents; }
   .postingContent { row-gap: clamp(14px, 2.5dvh, 26px); }
   .postingSlot { width: min(calc(100% - 54px), calc(22dvh * var(--posting-ratio))); }
-  .postingActions > :is(a, button) { min-height: 44px; }
 }
 .viewport[data-jobs-grid="true"] [data-job-index],
 .sceneScroll[data-job-layout="overhead"] [data-job-index] {

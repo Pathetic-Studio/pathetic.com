@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useId, useRef, useState, type CSSProperties, type FormEvent } from "react";
+import { formActionButton } from "@/components/ui/button-variants";
 import { XButton } from "@/components/ui/close-button";
 import TitleText from "@/components/ui/title-text";
 import { JOB_APPLICATION_LIMITS, JOB_PORTFOLIO_ACCEPT, JOB_PORTFOLIO_MAX_BYTES } from "@/lib/job-application-fields";
@@ -9,6 +10,7 @@ import styles from "./job-application.module.css";
 
 const fileHint = "PDF, DOC, DOCX, JPG or PNG, up to 3 MB.";
 const fileExtensions = JOB_PORTFOLIO_ACCEPT.split(",");
+const actionClass = formActionButton(styles.action);
 
 function portfolioError(file?: File) {
   if (!file) return "";
@@ -95,7 +97,7 @@ export function JobApplication({ job, triggerClass }: { job: JobsSceneJob; trigg
       </header>
       {status === "sent" ? <div className={styles.confirmation}>
         <p role="status" ref={confirmation} tabIndex={-1}>Thanks for applying. Your application has been sent.</p>
-        <button type="button" className={styles.action} onClick={() => dialog.current?.close()}>Done</button>
+        <button type="button" className={actionClass} onClick={() => dialog.current?.close()}>Done</button>
       </div> : <form onSubmit={submit} aria-busy={status === "sending"}>
         <fieldset className={styles.fields} disabled={status === "sending"}>
           <div className={styles.identity}>
@@ -134,7 +136,7 @@ export function JobApplication({ job, triggerClass }: { job: JobsSceneJob; trigg
             <textarea name="reasons" rows={5} required maxLength={JOB_APPLICATION_LIMITS.reasons} />
           </label>
           {error && <p role="alert">{error}</p>}
-          <button type="submit" className={styles.action}>
+          <button type="submit" className={actionClass}>
             {status === "sending" ? "Sending…" : "Send application"}
           </button>
         </fieldset>
