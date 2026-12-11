@@ -53,7 +53,7 @@ function setup({ officePicking = false } = {}) {
     environment: { landscape: { resetInfluence: noop } },
     hammer: { setActive: noop, swing: () => swings.push(true) }, callbacks: { error: noop, job: job => jobs.push(job) },
     beginOfficeGrab: () => false, grabTarget: new THREE.Vector3(), physics: { endGrab: noop }, updateCursor: noop, beginStarDrag: () => false, moveStarDrag: noop, finishStarDrag: noop,
-    emit: noop, dropTool: noop, equip: noop,
+    emit: noop, dropTool: noop, equip: noop, hitHeldTool: () => false,
     listen(target, type, callback) {
       if (!listeners.has(target)) listeners.set(target, new Map());
       const types = listeners.get(target);
@@ -134,6 +134,24 @@ for (const pointerType of ['mouse', 'touch']) {
   leftClick({ pointerType });
   assert.equal(state.weapon, 'latte', 'An empty hand can pick up the tool directly too');
   assert.equal(uses, 1, 'Picking up or swapping a tool must not also activate it');
+}
+
+// The visible held model shares the look gesture. Only a completed tap drops it.
+{
+  const { state, leftClick, dispatch, canvas, window, clicks } = setup();
+  let drops = 0;
+  Object.assign(state, { phase: 'office', weapon: 'hammer', drawerMode: true,
+    hitHeldTool: () => true, dropTool: () => { drops++; } });
+  const touch = { pointerType: 'touch', pointerId: 7 };
+  dispatch(canvas, 'pointerdown', touch);
+  dispatch(window, 'pointermove', { ...touch, clientX: 545 });
+  dispatch(window, 'pointerup', touch);
+  dispatch(canvas, 'pointerdown', touch);
+  dispatch(window, 'pointercancel', touch);
+  assert.equal(drops, 0);
+  leftClick(touch);
+  assert.equal(drops, 1);
+  assert.equal(clicks.length, 0);
 }
 
 // Ordinary desktop clicks generate pointerdown followed by mousedown. They

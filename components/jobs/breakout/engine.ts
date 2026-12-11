@@ -156,6 +156,7 @@ export class BreakoutEngine {
   private firingPointer: number | null = null;
   private dragging = false;
   private dragPointer: number | null = null;
+  private touchedHeldTool: WeaponId | null = null;
   private dragX = 0;
   private dragY = 0;
   private dragDistance = 0;
@@ -984,6 +985,7 @@ export class BreakoutEngine {
   private endLookDrag() {
     const pointerId = this.dragPointer;
     this.dragging = false; this.dragPointer = null; this.dragDistance = 0;
+    this.touchedHeldTool = null;
     const canvas = this.renderer.domElement;
     if (pointerId !== null && canvas.hasPointerCapture(pointerId)) canvas.releasePointerCapture(pointerId);
   }
@@ -1106,7 +1108,8 @@ export class BreakoutEngine {
       if (this.jobLayout === "overhead" || this.boardOpen || this.viewTravel) return;
       if (e.button === 0 && e.pointerType !== "touch") this.resumeSceneMedia(true);
       if (this.beginStarDrag(e) || this.beginCorpseDrag(e) || this.beginOfficeGrab(e)) return;
-      if (e.pointerType === "touch" && (isMeleeTool(this.weapon) || this.weapon === "star") && this.phase === "office") {
+      this.touchedHeldTool = e.pointerType === "touch" && this.drawerMode && this.phase === "office" && this.hitHeldTool() ? this.weapon : null;
+      if (!this.touchedHeldTool && e.pointerType === "touch" && (isMeleeTool(this.weapon) || this.weapon === "star") && this.phase === "office") {
         const previous = this.weapon;
         this.interact(true);
         if (this.weapon !== previous) return;
@@ -1188,8 +1191,11 @@ export class BreakoutEngine {
       if (e.pointerId === this.firingPointer) this.stopFiring();
       if (this.dragging && e.pointerId === this.dragPointer) {
         const tap = e.type === "pointerup" && e.pointerType === "touch" && this.dragDistance < 10;
+        const heldAtStart = this.touchedHeldTool;
         this.endLookDrag();
-        if (tap) { this.updatePointer(e); this.interact(); }
+        if (tap && heldAtStart) {
+          if (this.weapon === heldAtStart) this.dropTool();
+        } else if (tap) { this.updatePointer(e); this.interact(); }
       }
     }) as EventListener;
     this.listen(window, "pointerup", release); this.listen(window, "pointercancel", release);
@@ -1253,6 +1259,27 @@ export class BreakoutEngine {
     this.impactAudio.starBeam(false);
   };
   lockPointer = () => { void this.renderer.domElement.requestPointerLock()?.catch(() => { /* Drag-to-look remains available. */ }); };
+
+  selectDrawerTool(id: WeaponId) {
+    this.resumeSceneMedia(true);
+    if (this.weapon === id) this.dropTool();
+    else this.equip(id);
+  }
+
+  private hitHeldTool() {
+    if (!this.weapon || this.pickup.active || this.autoDemolition) return false;
+    const melee = isMeleeTool(this.weapon);
+    const root = melee ? this.hammer.root : this.held;
+    const camera = melee ? this.camera : this.weaponCamera;
+    this.weaponRay.setFromCamera(this.pointer, camera);
+    let nearest = Infinity;
+    root.traverseVisible(part => {
+      if (!(part instanceof THREE.Mesh)) return;
+      const hit = this.weaponRay.intersectObject(part, false)[0];
+      if (hit) nearest = Math.min(nearest, hit.distance);
+    });
+    return Number.isFinite(nearest) && (!melee || !this.physics.closestHit(this.weaponRay, nearest, true));
+  }
 
   equip = (id: WeaponId) => {
     if (!this.active || this.paused || this.autoDemolition || this.phase !== "office" || this.weapon === id) return;
@@ -2000,9 +2027,12 @@ export class BreakoutEngine {
       this.equipment.updateRadioWaves(!this.radioSound.muted && this.radioSound.volume > 0, this.radioSound.currentTime);
     }
     if (this.phase === "office") this.computer?.update(dt, this.camera, this.reducedMotion, this.pointerInside ? this.pointer : null);
+    // Camera coordinates span two units vertically. Lower the grip by 12% of
+    // the viewport on phones and tablets, independent of aspect and FOV.
+    const gripDropNdc = this.drawerMode ? .24 : 0;
     if (isMeleeTool(this.weapon) && this.phase === "office" && !this.autoDemolition) {
       this.targetRay();
-      this.hammer.update(this.ray, this.camera, dt, this.time, !this.pickup.active && this.shooting);
+      this.hammer.update(this.ray, this.camera, dt, this.time, !this.pickup.active && this.shooting, gripDropNdc);
     } else if (this.weapon && this.phase === "office" && !this.autoDemolition) {
       this.recoil = THREE.MathUtils.damp(this.recoil, 0, 18, dt);
       const bob = this.reducedMotion ? 0 : Math.sin(this.time * 1.6) * .003;
@@ -2014,7 +2044,7 @@ export class BreakoutEngine {
       const obstruction = this.physics.closestHit(this.gunClearanceRay, 1.4, true);
       let clearance = obstruction?.distance ?? 1.4;
       // The lower edge of the gun can meet the desk before its centre ray.
-      this.gunClearancePoint.set(this.pointer.x, this.pointer.y - .16);
+      this.gunClearancePoint.set(this.pointer.x, this.pointer.y - .16 - gripDropNdc);
       this.gunClearanceRay.setFromCamera(this.gunClearancePoint, this.camera);
       const below = this.physics.closestHit(this.gunClearanceRay, 1.4, true);
       clearance = Math.min(clearance, below?.distance ?? 1.4);
@@ -2028,6 +2058,8 @@ export class BreakoutEngine {
       if (this.weapon === "pizza") this.held.position.set(this.compact ? .07 : .15, -.17 + bob, -.91 + this.gunRetraction * .23 + this.recoil * .025);
       if (this.weapon === "star") this.held.position.set(this.compact ? .095 : .25, -.22 + bob, -.97 + this.gunRetraction * .16);
       if (this.weapon === "latte") this.held.position.set(this.compact ? .09 : .20, -.155 + bob, -.90 + this.gunRetraction * .28 + this.recoil * .027);
+      const halfViewHeightAtGrip = -this.held.position.z / this.weaponCamera.projectionMatrix.elements[5];
+      this.held.position.y -= gripDropNdc * halfViewHeightAtGrip;
       // A separate viewmodel keeps the pistol in first person; its barrel
       // converges on the same screen position used by the world-space shot.
       this.weaponCamera.updateMatrixWorld();

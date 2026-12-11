@@ -2,7 +2,7 @@ import { createCurlRenderer, type PrintImage } from "./sticker-curl-renderer";
 import { advancePeelEdge, CURL_SLICES, curlProfile, edgeAt, measureOutline, printOutline, stickerGrip, wrap } from "./sticker-outline";
 
 type Print = { image: PrintImage; outline: ReturnType<typeof printOutline>; center: ReturnType<typeof measureOutline> };
-type Mount = { stock: HTMLElement; aspect: number; print: Print };
+type Mount = { stock: HTMLElement; aspect: number; print: Print; flightWidth: number };
 
 function tracePrint(image: PrintImage, aspect: number) {
   const sample = document.createElement("canvas");
@@ -44,10 +44,16 @@ export class StickerPaper {
     window.addEventListener("resize", this.resize);
   }
 
-  show(stock: HTMLElement, space: HTMLElement, { image, aspect, jobKey, travelling }: {
-    image: PrintImage; aspect: number; jobKey: string; travelling: boolean;
+  show(stock: HTMLElement, space: HTMLElement, { image, aspect, jobKey, flightWidth }: {
+    image: PrintImage; aspect: number; jobKey: string; flightWidth: number;
   }) {
-    if (this.mount?.stock === stock) return;
+    if (this.mount?.stock === stock) {
+      if (flightWidth > this.mount.flightWidth) {
+        this.mount.flightWidth = flightWidth;
+        this.resize();
+      }
+      return;
+    }
     if (this.renderer === undefined) this.renderer = createCurlRenderer(() => this.paint(), () => {
       this.hide(); this.renderer?.dispose(); this.renderer = undefined; this.lastPrint = undefined;
     });
@@ -59,7 +65,7 @@ export class StickerPaper {
       print = { image, outline, center: measureOutline(outline) };
       this.prints.set(key, print);
     }
-    const carrying = this.mount?.print === print || (travelling && this.lastPrint === print);
+    const carrying = this.mount?.print === print || (flightWidth > 0 && this.lastPrint === print);
     this.hide();
     if (!carrying) {
       this.pos = this.dest = .24; this.edgeVelocity = this.lift = this.goal = this.liftVelocity = 0;
@@ -69,17 +75,17 @@ export class StickerPaper {
     if (this.lastPrint !== print) {
       try { this.renderer?.print(print.image); } catch { return; }
     }
-    this.lastPrint = print; this.mount = { stock, aspect, print };
+    this.lastPrint = print; this.mount = { stock, aspect, print, flightWidth };
     if (this.renderer) space.appendChild(this.renderer.canvas);
     this.observer.observe(stock); this.resize();
   }
 
   private resize = () => {
     if (!this.mount) return;
-    const { stock, aspect } = this.mount;
+    const { stock, aspect, flightWidth } = this.mount;
     this.positionStock(stock);
-    // During the click animation the print can be at either end of the flight.
-    this.renderer?.resize(Math.max(stock.offsetWidth, stock.parentElement!.getBoundingClientRect().width), aspect);
+    // Render once at the larger end of the flight, even when the detail sticker starts small.
+    this.renderer?.resize(Math.max(stock.offsetWidth, flightWidth), aspect);
     this.paint();
   };
 

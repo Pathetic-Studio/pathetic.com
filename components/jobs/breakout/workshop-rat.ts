@@ -269,90 +269,87 @@ function guardHairs(rows: Section[], head: boolean, resources: Resource[], cabin
   return new THREE.Mesh(g, m);
 }
 
-// Tailored after the site's blue courier cap. The wool uses its original cloth and stitch photography.
-function courierCap(photo: THREE.Texture, cabinet: THREE.Group, resources: Resource[]) {
+function pinkCap(photo: THREE.Texture, cabinet: THREE.Group, resources: Resource[]) {
   const cap = new THREE.Group();
-  cap.name = "Blue courier cap";
+  cap.name = "Pink baseball cap";
   cap.position.set(0, 128, 56);
   cap.rotation.set(-0.08, -0.08, -0.05);
   const profile = [
     // Radius, height above the headband, and vertical coordinate on the photographed hat.
-    [60, 0, 0.72],
-    [64, 2, 0.71],
-    [65, 13, 0.56],
-    [64, 16, 0.535],
-    [72, 16, 0.515],
-    [80, 23, 0.47],
-    [84, 34, 0.397],
-    [79, 42, 0.3],
-    [66, 51, 0.17],
-    [47, 56, 0.109],
-    [24, 60, 0.068],
-    [0.2, 62, 0.039],
+    [68, 0, 0.65],
+    [71, 3, 0.63],
+    [71, 12, 0.55],
+    [69, 32, 0.40],
+    [65, 46, 0.29],
+    [58, 55, 0.22],
+    [46, 63, 0.16],
+    [29, 69, 0.12],
+    [13, 72, 0.08],
+    [0, 73, 0.06],
   ];
   const pos: number[] = [],
     uv: number[] = [],
     idx: number[] = [];
-  const sides = 56;
-  for (let row = 0; row < profile.length; row++)
-    for (let i = 0; i <= sides; i++) {
-      const [radius, h, v] = profile[row],
-        a = (i * 2 * Math.PI) / sides,
-        x = radius * Math.sin(a),
-        z = radius * Math.cos(a);
-      pos.push(x, h - 0.055 * z, z * 0.93);
-      uv.push(0.5 + (0.395 * x) / 84, 1 - v);
-      if (row + 1 < profile.length && i < sides) {
-        const j = row * (sides + 1) + i,
-          k = j + sides + 1;
-        idx.push(j, j + 1, k, j + 1, k + 1, k);
+  const panelSteps = 8, sides = panelSteps * 6;
+  const trim = new PartBuilder();
+  const band: THREE.Vector3[] = [];
+  // Split UVs at the seams so the front print never stretches onto the plain panels.
+  for (let panel = 0; panel < 6; panel++) {
+    const seam: THREE.Vector3[] = [];
+    for (let row = 0; row < profile.length; row++) {
+      const [radius, h, v] = profile[row];
+      for (let i = 0; i <= panelSteps; i++) {
+        const a = ((panel * panelSteps + i) * 2 * Math.PI) / sides;
+        const x = radius * Math.sin(a), z = radius * Math.cos(a), y = h - 0.055 * z;
+        const j = pos.length / 3, k = j + panelSteps + 1;
+        pos.push(x, y, z);
+        if (panel === 0 || panel === 5) uv.push(0.5 + 0.43 * x / 71, 1 - v);
+        else uv.push(0.5 + 0.1 * x / 71, 0.93 - v * 0.23);
+        if (row === 1 && i < panelSteps) band.push(V(x, y, z));
+        if (i === 0) seam.push(V(x, y, z));
+        if (row + 1 < profile.length && i < panelSteps) idx.push(j, j + 1, k, j + 1, k + 1, k);
       }
     }
-  const wool = new THREE.BufferGeometry();
-  wool.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
-  wool.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2));
-  wool.setIndex(idx);
-  wool.computeVertexNormals();
-  const cloth = new THREE.MeshStandardMaterial({ map: photo, roughness: 0.93, side: THREE.DoubleSide });
-  lightWorkshopMaterial(cloth, cabinet, true);
-  cap.add(new THREE.Mesh(wool, cloth));
-  resources.push(wool, cloth);
-  const trim = new PartBuilder(),
-    peakPos: number[] = [],
-    peakIndices: number[] = [];
+    trim.add(curved(seam, 0.75, 1, 12, 4), 0xca7797, [0, 0, 0]);
+  }
+  band.push(band[0]);
+  trim.add(curved(band, 1.2, 1, sides, 4), 0xca7797, [0, 0, 0]);
+  trim.add(new THREE.SphereGeometry(1, 12, 6).scale(7, 4, 7), 0xec93b2, [0, 74, 0]);
+  const brimStart = pos.length / 3;
   const lip: THREE.Vector3[] = [];
-  // The curved peak projects forward and drops slightly over the brow.
+  // Curve the brim down at the temples and map the lower strip of the same photo.
   for (let i = 0; i <= 32; i++) {
-    const a = (i / 32 - 0.5) * 2.86,
+    const a = (i / 32 - 0.5) * 2.4,
       c = Math.cos(a),
       sn = Math.sin(a);
     for (let j = 0; j < 4; j++) {
       const t = j / 3,
-        x = sn * (59 + 15 * c * t),
-        z = c * (55 + 44 * c * t),
-        y = 2 - 8 * c * t + 1.7 * (1 - sn * sn);
-      peakPos.push(x, y, z);
+        x = sn * (70 + 13 * c * t),
+        z = c * (70 + 57 * c * t),
+        y = 5 - 3 * sn * sn - (10 + 5 * sn * sn) * t;
+      pos.push(x, y, z);
+      uv.push(0.5 + 0.44 * sn, 1 - (0.69 + 0.12 * t + 0.09 * sn * sn));
       if (j === 3) lip.push(V(x, y, z));
       if (i < 32 && j < 3) {
-        const k = i * 4 + j;
-        peakIndices.push(k, k + 1, k + 4, k + 1, k + 5, k + 4);
+        const k = brimStart + i * 4 + j;
+        idx.push(k, k + 1, k + 4, k + 1, k + 5, k + 4);
       }
     }
   }
-  const visor = new THREE.BufferGeometry();
-  visor.setIndex(peakIndices);
-  visor.setAttribute("position", new THREE.Float32BufferAttribute(peakPos, 3));
-  visor.computeVertexNormals();
-  trim.add(visor, 0x212225, [0, 0, 0]);
-  trim.add(curved(lip, 1.4, 0.8, 32, 5), 0x38383a, [0, 0, 0]);
-  for (const side of [-1, 1]) {
-    trim.add(new THREE.SphereGeometry(1, 12, 8).scale(2.3, 5.9, 5.4), 0xb6a98c, [side * 63, 7, 7]);
-  }
-  const { geometry } = trim.finish("Leather peak and buttons", 0);
-  const leather = new THREE.MeshStandardMaterial({ vertexColors: true, side: THREE.DoubleSide, roughness: 0.38 });
-  lightWorkshopMaterial(leather, cabinet);
-  cap.add(new THREE.Mesh(geometry, leather));
-  resources.push(geometry, leather);
+  const crown = new THREE.BufferGeometry();
+  crown.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+  crown.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2));
+  crown.setIndex(idx);
+  crown.computeVertexNormals();
+  const cloth = new THREE.MeshStandardMaterial({ map: photo, color: 0xffbedf, roughness: 0.93, side: THREE.DoubleSide });
+  lightWorkshopMaterial(cloth, cabinet, true);
+  cap.add(new THREE.Mesh(crown, cloth));
+  trim.add(curved(lip, 1.6, 1, 32, 5), 0xf79db6, [0, 0, 0]);
+  const { geometry } = trim.finish("Cap stitching and button", 0);
+  const thread = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85 });
+  lightWorkshopMaterial(thread, cabinet, true);
+  cap.add(new THREE.Mesh(geometry, thread));
+  resources.push(crown, cloth, geometry, thread);
   return cap;
 }
 
@@ -415,7 +412,7 @@ export function buildWorkshopRat(
   body.scale.setScalar(unit);
   body.add(head);
   head.position.set(0, 440, 85);
-  head.add(courierCap(capPhoto, cabinet, resources));
+  head.add(pinkCap(capPhoto, cabinet, resources));
   const merge = (parent: THREE.Group, material: THREE.Material, parts: THREE.BufferGeometry[]) => {
     const g = mergeGeometries(parts)!;
     parts.forEach(p => p.dispose());

@@ -824,7 +824,7 @@ try {
     const operator = interior.getObjectByName('Rat operator');
     assert(interior.visible && operator.visible);
     const head = operator.getObjectByName('Rat head');
-    assert(head.getObjectByName('Blue courier cap'), 'The cap follows the skull');
+    assert(head.getObjectByName('Pink baseball cap'), 'The cap follows the skull');
     const lids = head.getObjectByName('Rat eyelids'), eyes = head.getObjectByName('Rat eyes');
     const tail = operator.getObjectByName('Rat tail');
     assert(eyes?.isMesh && !eyes.morphTargetInfluences && lids?.morphTargetInfluences.length, 'Only the eyelids move over the eyes');

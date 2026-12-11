@@ -57,7 +57,7 @@ export class MonitorWorkshop {
       texture("rat-coat.webp"),
       resources,
       this.root,
-      loadWorkshopTexture("/images/belief/what-we-are/courier-cap.webp", resources),
+      loadWorkshopTexture("/images/header/pink-cap.webp", resources),
     );
     this.operator.rat.position.set(-0.155, 0.008, -0.245);
     this.operator.head.name = "Rat head";

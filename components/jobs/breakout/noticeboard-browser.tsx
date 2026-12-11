@@ -130,7 +130,7 @@ export function NoticeboardBrowser({ engine, paper, jobs, filters, activeKey, bl
               draggable={false} data-mount={design.print ? "adhesive" : "pin"} aria-label={job.title} aria-haspopup="dialog" aria-expanded={activeKey === job.key}
               onFocus={event => {
                 focusedPosting.current = event.currentTarget;
-                if (event.currentTarget.matches(":focus-visible")) engine.current?.focusBoardJob(job);
+                if (event.currentTarget.matches("[data-keyboard-navigation] :focus-visible")) engine.current?.focusBoardJob(job);
               }}
               onKeyDown={event => {
                 if (event.key === " ") { event.preventDefault(); if (!event.repeat) engine.current?.openJob(job); }

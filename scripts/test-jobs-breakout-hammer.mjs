@@ -63,7 +63,7 @@ try {
       const pointAt = p => { const ndc = p.clone().project(camera); ray.setFromCamera(new THREE.Vector2(ndc.x, ndc.y), camera); };
       const step = (dt, held = false) => {
         time += dt;
-        toolView.update(ray, camera, dt, time, held);
+        toolView.update(ray, camera, dt, time, held, name === "desktop" ? 0 : .24);
       };
       const check = `${tool}/${model ? 'textured' : 'procedural'}/${name}`;
       const samples = [], seen = new Set();

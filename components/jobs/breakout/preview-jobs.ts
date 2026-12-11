@@ -83,7 +83,7 @@ export const BREAKOUT_JOBS: JobsSceneJob[] = [
   {
     key: "account-manager",
     slug: "account-manager",
-    title: "Account Manager",
+    title: "Account Director",
     source: "pathetic",
     jobType: "Account Management",
     location: "NYC",

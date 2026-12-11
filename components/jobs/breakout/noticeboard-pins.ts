@@ -230,7 +230,7 @@ export class NoticeboardPins {
     region.addEventListener("lostpointercapture", interrupt, capture);
     group.addEventListener("focusin", event => {
       const button = pinAt(event);
-      if (!button?.matches(":focus-visible")) return;
+      if (!button?.matches("[data-keyboard-navigation] :focus-visible")) return;
       const r = button.getBoundingClientRect(), view = region.getBoundingClientRect();
       if (r.top < view.top + 70 || r.bottom > view.bottom - 55 || r.left < view.left || r.right > view.right) {
         panBy(r.x + r.width / 2 - view.x - view.width / 2, r.y + r.height / 2 - view.y - view.height / 2);

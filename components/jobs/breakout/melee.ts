@@ -129,7 +129,7 @@ export class CursorHammer {
     this.stage = "striking";
   }
 
-  private updateHome(camera: THREE.PerspectiveCamera, aim: THREE.Raycaster, dt: number) {
+  private updateHome(camera: THREE.PerspectiveCamera, aim: THREE.Raycaster, dt: number, gripDropNdc: number) {
     const halfHeight = Math.tan(THREE.MathUtils.degToRad(camera.fov * .5)) * REST_DEPTH;
     const halfWidth = halfHeight * camera.aspect;
     this.offset.copy(aim.ray.direction).transformDirection(camera.matrixWorldInverse);
@@ -139,7 +139,7 @@ export class CursorHammer {
     this.aimTrail.set(x + (this.aimTrail.x - x) * lag, y + (this.aimTrail.y - y) * lag);
     this.dragX = THREE.MathUtils.clamp(x - this.aimTrail.x, -.55, .55);
     this.dragY = THREE.MathUtils.clamp(y - this.aimTrail.y, -.45, .45);
-    this.offset.set(Math.min(halfWidth * .44, .63) + halfWidth * .08 * this.aimTrail.x, halfHeight * (-.015 + this.aimTrail.y * .10), -REST_DEPTH);
+    this.offset.set(Math.min(halfWidth * .44, .63) + halfWidth * .08 * this.aimTrail.x, halfHeight * (-.015 - gripDropNdc + this.aimTrail.y * .10), -REST_DEPTH);
     this.offset.applyQuaternion(camera.quaternion);
     const distance = this.offset.length();
     // Retract the held model when walking right up to a real surface.
@@ -209,10 +209,10 @@ export class CursorHammer {
     this.impact(contact.point);
   }
 
-  update(aim: THREE.Raycaster, camera: THREE.PerspectiveCamera, dt: number, time: number, held: boolean) {
+  update(aim: THREE.Raycaster, camera: THREE.PerspectiveCamera, dt: number, time: number, held: boolean, gripDropNdc: number) {
     this.time = time;
     this.previous.copy(this.root.position); this.previousRotation.copy(this.root.quaternion);
-    this.updateHome(camera, aim, dt);
+    this.updateHome(camera, aim, dt, gripDropNdc);
     this.hasAim = true;
     if (this.stage !== "ready") {
       this.swingRight.setFromMatrixColumn(camera.matrixWorld, 0);

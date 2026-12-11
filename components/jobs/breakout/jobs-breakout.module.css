@@ -1,6 +1,7 @@
 .page {
   --control-height: 34px;
   --control-bottom: calc(24px + env(safe-area-inset-bottom));
+  --posting-close-size: 2.5rem;
   position: fixed;
   inset: 0;
   width: 100%;
@@ -13,6 +14,14 @@
   overscroll-behavior: none;
   isolation: isolate;
 }
+
+/* Native dialog focus can match :focus-visible on direct links and pointer opens.
+   Keep actual focus in place and leave text fields' own feedback intact. */
+.page:not([data-keyboard-navigation]) :is(button, a, [tabindex]):focus-visible {
+  outline: none;
+  box-shadow: none;
+}
+.page [data-close-control="icon"] { width: var(--posting-close-size); height: var(--posting-close-size); }
 
 .sceneScroll { position: absolute; inset: 0; overflow: hidden; overscroll-behavior: none; scroll-behavior: auto; }
 .viewport {
@@ -100,52 +109,69 @@
   position: absolute; inset: 45% auto auto 50%; transform: translateX(-50%);
   padding: .65rem 1rem; background: #fff4d7; color: #222;
 }
+:global(html):has(.postingDialog[open]), :global(body):has(.postingDialog[open]) { overflow: hidden; overscroll-behavior: none; }
 .postingDialog[open] {
   --posting-inset-top: max(16px, env(safe-area-inset-top));
   --posting-inset-bottom: max(16px, env(safe-area-inset-bottom));
   position: fixed; inset: 0; margin: 0; max-width: none; max-height: none; box-sizing: border-box;
-  width: 100%; height: 100%; height: 100dvh; border: 0;
+  /* Route changes can briefly widen the document. Keep the copy at its reading width. */
+  width: 100vw; height: 100%; height: 100dvh; border: 0;
   padding: var(--posting-inset-top) max(16px, env(safe-area-inset-right)) var(--posting-inset-bottom) max(16px, env(safe-area-inset-left));
   grid-template: minmax(0, 1fr) / minmax(0, 1fr);
-  background: rgb(9 8 13 / 86%); color: var(--posting-ink); display: grid; place-items: center; overflow: hidden;
+  background: rgb(9 8 13 / 86%); color: var(--posting-ink); display: grid; place-items: center; overflow: hidden; overscroll-behavior: none;
 }
 .postingDialog::backdrop { background: transparent; }
 .postingSpread {
   --posting-padding: clamp(22px, 3.4vw, 44px);
   --posting-control-inset: .5rem;
-  --posting-close-size: 2.75rem;
+  --posting-clearance: calc(var(--posting-control-inset) + var(--posting-close-size) + .625rem);
   --posting-available: calc(100dvh - var(--posting-inset-top) - var(--posting-inset-bottom));
   --posting-max-height: var(--posting-available);
   --posting-inner-height: calc(var(--posting-max-height) - 2 * var(--posting-padding));
+  --posting-columns: minmax(0, .94fr) minmax(0, 1fr);
+  --posting-gap: clamp(20px, 3.5vw, 52px);
   position: relative; isolation: isolate; box-sizing: border-box; width: min(100%, clamp(66rem, 72vw, 87rem)); max-height: var(--posting-max-height);
-  display: grid; grid-template-columns: minmax(0, .94fr) minmax(0, 1fr); align-items: center; justify-items: center;
-  gap: clamp(20px, 3.5vw, 52px); padding: var(--posting-padding);
+  display: flex; flex-direction: column; min-height: 0; padding: 1px;
 }
 .postingBacking {
   position: absolute; z-index: -1; inset: 0; pointer-events: none;
   border: 1px solid var(--posting-ink); background: var(--posting-panel); box-shadow: 0 8px 24px rgb(0 0 0 / 25%);
 }
-.postingSlot { width: min(100%, calc(min(62dvh, var(--posting-inner-height)) * var(--posting-ratio))); aspect-ratio: var(--posting-ratio); position: relative; touch-action: none; user-select: none; cursor: grab; }
+.postingSlot { justify-self: center; width: min(100%, calc(min(62dvh, var(--posting-inner-height)) * var(--posting-ratio))); aspect-ratio: var(--posting-ratio); position: relative; touch-action: pan-y; user-select: none; cursor: grab; }
 .postingSlot:active { cursor: grabbing; }
-.postingLift { position: absolute; inset: 0; }
+.postingFlight, .postingLift { position: absolute; inset: 0; }
+.postingFlight { z-index: 1; pointer-events: none; }
 .paperSpace { position: absolute; inset: 0; pointer-events: none; visibility: hidden; }
 .paperSpace canvas { position: absolute; display: block; max-width: none; opacity: 1; transition: none; }
 .stickerStock[data-paper-live] .paperSpace { visibility: inherit; }
 .stickerStock[data-paper-live] .stickerFront { visibility: hidden; }
 .postingDetails {
-  display: flex; flex-direction: column; width: 100%; min-width: 0; min-height: 0;
-  max-height: var(--posting-inner-height); container: posting-details / inline-size;
+  --job-reading-size: clamp(1rem, calc(.65rem + 1.8cqi), 1.375rem);
+  margin-inline-end: max(0px, var(--posting-clearance) - var(--posting-padding));
+  min-width: 0; container: posting-details / inline-size;
 }
 .postingReader {
-  --scrollbar-right: calc(var(--posting-control-inset) - var(--posting-padding));
-  display: flex; min-height: 0; position: relative;
+  --scrollbar-right: var(--posting-control-inset);
+  --scrollbar-start: var(--posting-clearance);
+  display: flex; min-height: 0;
 }
-.postingCopy {
-  --job-reading-size: clamp(1rem, calc(.65rem + 1.8cqi), 1.375rem);
-  width: 100%; min-height: 0; overflow: hidden auto; overscroll-behavior: contain; touch-action: pan-y; scrollbar-width: none;
-  padding-inline-end: .625rem;
+.postingScroll {
+  width: 100%; min-height: 0; overflow: hidden auto; overscroll-behavior: none; touch-action: pan-y; scrollbar-width: none;
 }
-.postingCopy::-webkit-scrollbar { display: none; }
+.postingScroll::-webkit-scrollbar { display: none; }
+.postingContent, .postingActions, .postingArtwork {
+  display: grid; grid-template-columns: var(--posting-columns); column-gap: var(--posting-gap); padding-inline: var(--posting-padding);
+}
+.postingContent {
+  align-items: start; padding-block: var(--posting-padding);
+}
+/* Anchor the artwork to the whole panel so the Apply row can't crop it. */
+@media (orientation: landscape) {
+  .postingArtwork { position: absolute; inset: 0; align-items: center; pointer-events: none; }
+  .postingSlot { pointer-events: auto; }
+  .postingDetails { grid-column: 2; }
+  .postingReader [role="scrollbar"] { bottom: var(--posting-padding); }
+}
 .postingTitle { min-width: 0; overflow-x: clip; }
 /* Lay out the lines at their final painted width. Every role keeps the same letter height. */
 .postingTitle h2 {
@@ -155,31 +181,29 @@
 .postingTitle h2 > span { display: block; transform-origin: left top; text-wrap: balance; overflow-wrap: anywhere; }
 .postingClose {
   position: absolute; z-index: 2; top: var(--posting-control-inset); right: var(--posting-control-inset);
-  width: var(--posting-close-size); height: var(--posting-close-size);
 }
-.postingActions { flex: none; padding-top: 1rem; }
-.postingActions > :is(a, button) { margin: 0; min-height: 40px; align-items: center; }
+.postingActions { flex: none; padding-block: 1rem var(--posting-padding); }
+.postingActions > :is(a, button) { grid-column: -2; justify-self: start; margin: 0; min-height: 40px; align-items: center; }
 .postingSpread [data-close-control], .postingActions > :is(a, button) {
   background: var(--posting-panel); border-color: var(--posting-ink); color: var(--posting-ink);
 }
-.postingSpread [data-close-control]:is(:hover,:focus-visible), .postingActions > :is(a, button):is(:hover,:focus-visible) {
+.postingSpread [data-close-control]:is(:hover, [data-keyboard-navigation] :focus-visible),
+.postingActions > :is(a, button):is(:hover, [data-keyboard-navigation] :focus-visible) {
   background: var(--posting-ink); color: var(--posting-panel); outline-color: var(--posting-ink);
 }
 @media (min-width: 1024px) and (any-pointer: fine) {
   .postingSpread { --posting-max-height: min(var(--posting-available), clamp(24rem, 68dvh, 40rem)); }
 }
-@media (orientation: landscape) {
-  .postingReader {
-    --scrollbar-start: max(0px, calc(var(--posting-control-inset) + var(--posting-close-size) + .625rem - var(--posting-padding)));
-  }
-}
 @media (orientation: portrait) {
   .postingSpread {
     --posting-padding: clamp(18px, 5vw, 30px);
-    display: flex; flex-direction: column; align-items: stretch; width: min(100%, 35rem); gap: clamp(14px, 2.5dvh, 26px);
+    --posting-columns: minmax(0, 1fr);
+    width: min(100%, 35rem);
   }
-  .postingSlot { flex: none; align-self: center; width: min(calc(100% - 54px), calc(22dvh * var(--posting-ratio))); }
-  .postingDetails { max-height: none; }
+  .postingReader { position: relative; }
+  .postingArtwork { display: contents; }
+  .postingContent { row-gap: clamp(14px, 2.5dvh, 26px); }
+  .postingSlot { width: min(calc(100% - 54px), calc(22dvh * var(--posting-ratio))); }
   .postingActions > :is(a, button) { min-height: 44px; }
 }
 .viewport[data-jobs-grid="true"] [data-job-index],
@@ -340,7 +364,7 @@
 .choiceMenu[data-menu="Weapons"] .choiceOption img { display: block; width: 100%; height: 100%; object-fit: contain; pointer-events: none; }
 .choiceMenu[data-menu="Filter"] .choiceOptions { padding-inline: 1px; }
 .choiceMenu[data-menu="Filter"] .choiceOption { padding-inline: 7px 0; }
-.choiceOption[aria-checked="true"], .choiceOption:focus-visible { color: #111; }
+.choiceOption[aria-checked="true"], .page[data-keyboard-navigation] .choiceOption:focus-visible { color: #111; }
 .choiceOption[aria-checked="true"] span::before {
   content: "";
   position: absolute;
@@ -369,7 +393,7 @@
 .sourceOptions input { position: absolute; opacity: 0; inset: 0; width: 100%; height: 100%; cursor: pointer; }
 .sourceOptions span { display: block; text-align: center; padding: 7px 2px; }
 .sourceOptions input:checked + span { background: #111; color: #fff; }
-.sourceOptions input:focus-visible + span { outline: 1px dashed currentColor; outline-offset: -3px; }
+.page[data-keyboard-navigation] .sourceOptions input:focus-visible + span { outline: 1px dashed currentColor; outline-offset: -3px; }
 .filterField { display: grid; gap: 4px; }
 .filterFields :is(select, input[type="search"]) {
   display: block; width: 100%; min-width: 0; border: 1px solid #111; border-radius: 0;

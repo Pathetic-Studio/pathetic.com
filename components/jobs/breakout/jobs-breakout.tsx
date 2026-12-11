@@ -36,6 +36,7 @@ export default function JobsBreakout({ jobs, postingColors, radioSource, present
   postingColors?: Promise<PostingPalette[]>;
 }) {
   const noticeboard = presentation === "noticeboard";
+  const page = useRef<HTMLDivElement>(null);
   const boardButton = useRef<HTMLButtonElement>(null);
   const paper = useRef<StickerPaper | null>(null);
   const host = useRef<HTMLDivElement>(null), engine = useRef<BreakoutEngine | null>(null), detail = useRef<HTMLElement>(null);
@@ -96,6 +97,24 @@ export default function JobsBreakout({ jobs, postingColors, radioSource, present
   };
   const { isOpen: contactOpen } = useContactModal();
   const { isOpen: newsletterOpen } = useNewsletterModal();
+
+  useEffect(() => {
+    const root = page.current!;
+    // Dialogs and the board move focus on entry and return, even after a tap.
+    // Only navigation keys should opt into keyboard styling. Escape just dismisses.
+    const keyboard = (event: KeyboardEvent) => {
+      if (event.altKey || event.ctrlKey || event.metaKey || event.isComposing) return;
+      if (event.key === "Tab" || event.key === "Enter" || event.key === " " || event.key.startsWith("Arrow"))
+        root.setAttribute("data-keyboard-navigation", "");
+    };
+    const pointer = () => root.removeAttribute("data-keyboard-navigation");
+    document.addEventListener("keydown", keyboard, true);
+    document.addEventListener("pointerdown", pointer, true);
+    return () => {
+      document.removeEventListener("keydown", keyboard, true);
+      document.removeEventListener("pointerdown", pointer, true);
+    };
+  }, []);
 
   useEffect(() => {
     let cancelled = false, loaded = false;
@@ -225,7 +244,7 @@ export default function JobsBreakout({ jobs, postingColors, radioSource, present
   };
 
   return (
-    <div className={styles.page} data-breakout-preview data-presentation={presentation} data-board-stage={boardStage}>
+    <div ref={page} className={styles.page} data-breakout-preview data-presentation={presentation} data-board-stage={boardStage}>
       <div className={styles.sceneScroll} data-job-layout={jobLayout} data-overlay-open={overlayOpen}
         role={jobLayout === "overhead" ? "region" : undefined} aria-label={jobLayout === "overhead" ? "Scrollable job listings" : undefined}
         tabIndex={jobLayout === "overhead" ? 0 : undefined}>
@@ -279,7 +298,7 @@ export default function JobsBreakout({ jobs, postingColors, radioSource, present
               triggerImage={weaponImage(weapon ?? (availableTools.includes("hammer") ? "hammer" : availableTools[0]) ?? "bat")}
               options={weaponOptions.filter(tool => availableTools.includes(tool.value))}
               value={weapon} disabled={controlsDisabled} open={openMenu === "Weapons"} onOpenChange={changeMenu}
-              onSelect={id => { engine.current?.resumeSceneMedia(true); engine.current?.equip(id); }} />}
+              onSelect={id => engine.current?.selectDrawerTool(id)} />}
             <div className={styles.meter} role="progressbar" aria-label="Destruction" aria-valuemin={0}
               aria-valuemax={100} aria-valuenow={progress} style={{ "--destruction": progress / 100 } as CSSProperties}>
               <span className={styles.meterValue}>{progress}%</span>

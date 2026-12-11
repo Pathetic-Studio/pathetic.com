@@ -8,7 +8,7 @@ import styles from "./jobs-breakout.module.css";
 type Point = { x: number; y: number };
 const grips = new WeakMap<HTMLElement, Point>();
 export const boardGrip = (link?: HTMLElement | null) => link ? grips.get(link) : undefined;
-export type PeelFlight = { lift(level: number, from?: Point): void; land(): void };
+export type PeelFlight = { lift(level: number, width: number, from?: Point): void; land(): void };
 type Props = { jobKey: string; design: PostingDesign; paper: RefObject<StickerPaper | null>; flight?: RefObject<PeelFlight | null>; canvasRef?: RefObject<HTMLCanvasElement | null> };
 
 export function StickerFace({ jobKey, design, paper, flight, canvasRef }: Props) {
@@ -19,16 +19,17 @@ export function StickerFace({ jobKey, design, paper, flight, canvasRef }: Props)
     const motion = matchMedia("(prefers-reduced-motion: reduce)");
     const aspect = design.width / design.height, angle = lifted ? 0 : -design.angle;
     const cosine = Math.cos(angle), sine = Math.sin(angle);
-    let alive = true, travelling = false, wanted = false, loading = false, hover = false;
-    let point: Point | undefined, flightPoint: Point | undefined, grip: (Point & { id: number }) | undefined;
+    let alive = true, wanted = false, loading = false, hover = false;
+    let travelling: { width: number; from?: Point } | undefined;
+    let point: Point | undefined, grip: (Point & { id: number }) | undefined;
     let level = 0, image: HTMLImageElement | HTMLCanvasElement | null = null;
     const findImage = () => stock.querySelector<HTMLImageElement | HTMLCanvasElement>("img, [data-original], [data-print] canvas");
     const allowed = () => alive && wanted && !motion.matches && (lifted || !hit.closest("[inert], [data-dragging=true]"));
     const draw = (renderer: StickerPaper) => {
       if (!allowed() || !image) return;
-      renderer.show(stock, space, { image, aspect, jobKey, travelling });
-      const contact = travelling ? flightPoint : grip ?? point;
-      if (contact) renderer.aim(stock, contact.x, contact.y, level, travelling || !!grip);
+      renderer.show(stock, space, { image, aspect, jobKey, flightWidth: travelling?.width ?? 0 });
+      const contact = travelling ? travelling.from : grip ?? point;
+      if (contact) renderer.aim(stock, contact.x, contact.y, level, !!travelling || !!grip);
       else renderer.setLift(stock, level);
     };
     const request = () => {
@@ -80,13 +81,13 @@ export function StickerFace({ jobKey, design, paper, flight, canvasRef }: Props)
     };
     const blur = () => { grip = undefined; hover = false; if (!travelling) relax(); };
     const focus = () => {
-      if (lifted || !hit.matches(":focus-visible")) return;
+      if (lifted || !hit.matches("[data-keyboard-navigation] :focus-visible")) return;
       point = { x: .47, y: .47 / aspect }; level = .86; request();
       grips.set(hit, point);
     };
     if (flight) flight.current = {
-      lift(value, from) { travelling = true; grip = undefined; flightPoint = from; level = value; request(); },
-      land() { travelling = false; if (hover) { level = 1.12; request(); } else relax(); },
+      lift(value, width, from) { travelling = { width, from }; grip = undefined; level = value; request(); },
+      land() { travelling = undefined; if (hover) { level = 1.12; request(); } else relax(); },
     };
     const events = new AbortController(), opts = { signal: events.signal };
     hit.addEventListener("pointerenter", move, opts); hit.addEventListener("pointermove", move, opts);

@@ -97,6 +97,7 @@ export function BreakoutChoiceMenu<T extends string>(props: Props<T>) {
         <div ref={list} id={`${id}-options`} role={custom ? "group" : "menu"} aria-labelledby={id} className={styles.choiceOptions}>
           {custom ? props.children : props.options.map(option => (
             <button key={option.value} type="button" role="menuitemradio" aria-checked={option.value === props.value}
+              aria-description={name === "Weapons" && option.value === props.value ? "Drop this tool" : undefined}
               aria-label={option.image ? option.label : undefined} title={option.image ? option.label : undefined}
               tabIndex={-1} className={styles.choiceOption} onClick={() => { close(); props.onSelect(option.value); }}>
               {option.image ? <img src={option.image} alt="" width={56} height={56} draggable={false} /> : <span>{option.label}</span>}

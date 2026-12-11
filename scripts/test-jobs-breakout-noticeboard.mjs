@@ -42,7 +42,12 @@ try {
   const { BREAKOUT_JOBS, jobsWithNoticeboardColors } = await import(pathToFileURL(path.join(dir, "roles.mjs")));
   const { filterPostings, postingDesign } = await import(pathToFileURL(path.join(dir, "designs.mjs")));
   assert.deepEqual(BREAKOUT_JOBS.map(job => job.slug).sort(), ["account-manager", "creative-producer"]);
-  for (const query of ["account manager", "Account Management", "manager full time"]) {
+  const account = BREAKOUT_JOBS.find(job => job.slug === "account-manager");
+  assert.equal(account.title, "Account Director");
+  const description = account.description.flatMap(block => block.children.map(span => span.text)).join(" ");
+  assert.match(description, /hiring an account director/i);
+  assert.doesNotMatch(description, /account manager\b/i);
+  for (const query of ["account director", "Account Management", "director full time"]) {
     const matches = filterPostings(BREAKOUT_JOBS, { source: "pathetic", team: "Account Management", query });
     assert.deepEqual(matches.map(job => job.slug), ["account-manager"], "The job title, type and employment terms should find the posting");
   }
@@ -66,7 +71,6 @@ try {
   assert.equal(boardPathSlug("/jobs-breakout"), "");
   for (const p of ["/jobs", "/jobs-breakout-old/designer", "/jobs-breakout/designer/extra"]) assert.equal(boardPathSlug(p), undefined);
   const edited = jobsWithNoticeboardColors({ account_manager: { textColor: { hex: "#382038" } } });
-  const account = BREAKOUT_JOBS.find(job => job.slug === "account-manager");
   const editedAccount = edited.find(job => job.slug === account.slug);
   assert.equal(editedAccount.textColor, "#382038"); assert.equal(editedAccount.panelColor, account.panelColor);
   assert.deepEqual(edited.find(job => job.slug === producer.slug), producer);
