@@ -348,9 +348,6 @@
   border: 0;
   background: transparent;
 }
-.choiceMenu[data-menu="Weapons"] .choiceTrigger {
-  height: 100%; padding: 5px; background: transparent;
-}
 .choiceMenu[data-menu="Weapons"] img {
   display: block; width: 100%; height: 100%; object-fit: contain; pointer-events: none;
   filter: drop-shadow(0 0 2px rgb(0 0 0 / 60%));
@@ -360,7 +357,6 @@
   left: 0;
   bottom: 0;
   overflow: visible;
-  visibility: hidden;
   width: max-content;
   height: auto;
   pointer-events: none;
@@ -381,18 +377,20 @@
   height: var(--tool-size);
   padding: 5px;
   pointer-events: auto;
+  touch-action: manipulation;
 }
-.choiceMenu[data-menu="Weapons"] .choiceOption[data-anchor] { order: -1; }
-.choiceMenu[data-menu="Weapons"] .choiceOption[aria-checked="true"] { z-index: 1; }
+.choiceMenu[data-menu="Weapons"][data-open="false"] .choiceOption:not([data-dock]) {
+  visibility: hidden;
+  pointer-events: none;
+}
+.choiceMenu[data-menu="Weapons"] .choiceOption[data-dock] { z-index: 1; }
 .choiceMenu[data-menu="Weapons"] .choiceOption img {
   transform: scale(.84);
-  transition: transform .2s cubic-bezier(.2,.8,.25,1), filter .18s ease;
+  transition: transform .2s cubic-bezier(.2,.8,.25,1);
 }
-.choiceMenu[data-menu="Weapons"] .choiceOption[aria-checked="true"] img { transform: scale(1); }
-.choiceMenu[data-menu="Weapons"][data-open="true"] .choiceOption[aria-checked="true"] img {
-  transform: scale(1.16);
-  filter: drop-shadow(0 0 3px #d8ff56) drop-shadow(0 0 7px #d8ff56);
-}
+.choiceMenu[data-menu="Weapons"] .choiceOption[data-dock] img { transform: scale(1); }
+.choiceMenu[data-menu="Weapons"][data-open="false"] .choiceOption[data-dock] img { transition: none; }
+.choiceMenu[data-menu="Weapons"][data-open="true"] .choiceOption[aria-checked="true"] img { transform: scale(1.16); }
 .choiceMenu[data-menu="Weapons"] .choiceOption span {
   position: absolute;
   inset: 2px;

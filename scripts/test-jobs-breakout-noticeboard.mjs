@@ -71,9 +71,11 @@ try {
   }
   assert.equal(boardPathSlug("/jobs"), "");
   for (const p of ["/jobs-breakout", "/jobs-breakout/designer", "/jobs-old/designer", "/jobs/designer/extra"]) assert.equal(boardPathSlug(p), undefined);
-  assert((await nextConfig.redirects()).some(rule =>
-    rule.source === "/jobs-breakout/:path*" && rule.destination === "/jobs/:path*" && rule.permanent
-  ), "Old bookmarks for the room and individual jobs should redirect");
+  const redirects = await nextConfig.redirects();
+  for (const suffix of ["", "/:path+"]) {
+    assert(redirects.some(rule => rule.source === "/jobs-breakout" + suffix &&
+      rule.destination === "/jobs" + suffix && rule.permanent), "Old room and role bookmarks should redirect directly");
+  }
   const edited = jobsWithNoticeboardColors({ account_manager: { textColor: { hex: "#382038" } } });
   const editedAccount = edited.find(job => job.slug === account.slug);
   assert.equal(editedAccount.textColor, "#382038"); assert.equal(editedAccount.panelColor, account.panelColor);

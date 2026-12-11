@@ -15,66 +15,59 @@ type Props<T extends string> = {
 } & ({ options: readonly { value: T; label: string; image?: string }[]; value: T | null; onSelect: (value: T) => void; triggerImage?: string }
   | { children: ReactNode; triggerLabel: string });
 
-function animateDrawer(timeline: gsap.core.Timeline, trigger: HTMLButtonElement, panel: HTMLDivElement,
-  list: HTMLDivElement, open: boolean, reduced: boolean) {
-  if (!open && !panel.style.visibility) return;
+type DrawerPositions = Map<string, { x: number; y: number }>;
+const position = (item: HTMLButtonElement) => ({ x: item.offsetLeft, y: item.offsetTop });
+
+function animateDrawer(timeline: gsap.core.Timeline, list: HTMLDivElement, open: boolean, before: DrawerPositions | null) {
   const buttons = Array.from(list.querySelectorAll("button"));
-  const active = buttons.find(item => item.getAttribute("aria-checked") === "true")
-    ?? buttons.find(item => item.querySelector("img")?.src === trigger.querySelector("img")?.src)
-    ?? buttons[0];
+  const active = buttons.find(item => item.hasAttribute("data-dock"));
+  if (!active) return;
   const others = buttons.filter(item => item !== active);
-  // The list wraps upwards from the dock. Animate only the icons, leaving the
-  // final layout in place so a changing selection never reflows the other items.
-  const dockX = (_: number, item: HTMLButtonElement) => -item.offsetLeft;
-  const dockY = (_: number, item: HTMLButtonElement) => list.offsetHeight - item.offsetHeight - item.offsetTop;
+  const { x, y } = position(active);
   if (open) {
-    buttons.forEach(item => item.toggleAttribute("data-anchor", item === active));
-    gsap.set(trigger, { opacity: 0 });
-    gsap.set(panel, { visibility: "visible" });
-    if (buttons.length) gsap.set(buttons, { clearProps: "opacity,transform" });
-    if (others.length) timeline.fromTo(others, { x: dockX, y: dockY, scale: .2 }, {
+    if (others.length) timeline.fromTo(others, {
+      x: (_: number, item: HTMLButtonElement) => x - item.offsetLeft,
+      y: (_: number, item: HTMLButtonElement) => y - item.offsetTop, scale: .2,
+    }, {
       x: 0, y: 0, scale: 1, duration: .32, stagger: .032, ease: "back.out(1.25)", clearProps: "transform",
     });
   } else {
-    if (others.length) timeline.to(others, {
-      x: (_: number, item: HTMLButtonElement) => (active?.offsetLeft ?? 0) - item.offsetLeft,
-      y: (_: number, item: HTMLButtonElement) => (active?.offsetTop ?? 0) - item.offsetTop,
-      scale: .2, opacity: 0, duration: .18, ease: "power2.in",
-    }, 0);
-    if (active) timeline.to(active, {
-      x: dockX, y: dockY, scale: 1, duration: active.hasAttribute("data-anchor") ? .1 : .28, ease: "power3.inOut",
-    }, .12);
-    timeline.set(panel, { clearProps: "visibility" });
-    if (buttons.length) timeline.set(buttons, { clearProps: "opacity,transform" });
-    timeline.set(trigger, { clearProps: "opacity" });
+    const start = before?.get(active.value) ?? { x, y };
+    others.forEach(item => {
+      const from = before?.get(item.value) ?? position(item);
+      timeline.fromTo(item, {
+        x: from.x - item.offsetLeft, y: from.y - item.offsetTop, visibility: "visible",
+      }, {
+        x: start.x - item.offsetLeft, y: start.y - item.offsetTop,
+        scale: .2, opacity: 0, duration: .18, ease: "power2.in", clearProps: "opacity,transform,visibility",
+      }, 0);
+    });
+    // Move just the artwork. The dock itself can be tapped again immediately.
+    const icon = active.querySelector("img");
+    if (icon && (start.x !== x || start.y !== y)) timeline.fromTo(icon, {
+      x: start.x - x, y: start.y - y,
+    }, { x: 0, y: 0, duration: .28, ease: "power3.inOut", clearProps: "transform" }, .12);
   }
-  if (reduced) timeline.progress(1);
 }
 
 export function BreakoutChoiceMenu<T extends string>(props: Props<T>) {
   const { name, open: requested, disabled, onOpenChange } = props;
   const custom = "children" in props;
-  const image = custom ? undefined : props.triggerImage;
+  const drawer = !custom && name === "Weapons";
+  const dock = drawer ? props.options.find(option => option.value === props.value)
+    ?? props.options.find(option => option.image === props.triggerImage) ?? props.options[0] : undefined;
+  const open = requested && (!drawer || !!dock);
+  // The first cell and its hit target survive late thumbnails and selection changes.
+  const options = custom ? [] : dock ? [dock, ...props.options.filter(item => item !== dock)] : props.options;
   const id = useId();
   const root = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const reveal = useRef<HTMLDivElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const openingIndex = useRef<number | null>(null);
+  const wasOpen = useRef(false);
+  const beforeSelection = useRef<DrawerPositions | null>(null);
   const [icons, setIcons] = useState<Record<string, boolean>>({});
-  const [drawerReady, setDrawerReady] = useState(false);
-  const waiting = !custom && name === "Weapons" && props.options.some(item => item.image && icons[item.image] === undefined);
-  const open = requested && (name !== "Weapons" || drawerReady);
-
-  // Let the room run while the thumbnails load. A stalled image gets a
-  // readable label until it arrives, and late unlocks never close the menu.
-  useLayoutEffect(() => {
-    if (name !== "Weapons") return;
-    if (!requested) { setDrawerReady(false); return; }
-    if (!waiting) { setDrawerReady(true); return; }
-    const timer = window.setTimeout(() => setDrawerReady(true), 1200);
-    return () => window.clearTimeout(timer);
-  }, [name, requested, waiting]);
 
   useLayoutEffect(() => {
     const panel = reveal.current!;
@@ -82,18 +75,23 @@ export function BreakoutChoiceMenu<T extends string>(props: Props<T>) {
     const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     const timeline = gsap.timeline();
     if (name === "Weapons") {
-      animateDrawer(timeline, trigger.current!, panel, choices, open, reduced);
+      if (!reduced && open !== wasOpen.current) animateDrawer(timeline, choices, open, beforeSelection.current);
+      beforeSelection.current = null;
     } else {
       timeline.to(panel, { height: open ? "auto" : 0, duration: reduced ? 0 : .24, ease: "power3.out" }, 0);
       timeline.to(choices, { opacity: open ? 1 : 0, y: open || reduced ? 0 : 4, duration: reduced ? 0 : .13 }, open && !reduced ? .04 : 0);
     }
-    if (open) {
+    if (open && !wasOpen.current) {
       const items = choices.querySelectorAll<HTMLButtonElement>("button");
       const selected = choices.querySelector<HTMLElement>('input:checked, [aria-checked="true"]');
       (items[openingIndex.current ?? -1] ?? selected ?? items[0])?.focus({ preventScroll: true });
     }
+    if (!open && wasOpen.current && name === "Weapons" && choices.contains(document.activeElement)) {
+      trigger.current?.focus({ preventScroll: true });
+    }
+    wasOpen.current = open;
     openingIndex.current = null;
-    return () => { timeline.kill(); };
+    return () => { if (name === "Weapons") timeline.revert(); else timeline.kill(); };
   }, [name, open]);
 
   useEffect(() => {
@@ -151,26 +149,40 @@ export function BreakoutChoiceMenu<T extends string>(props: Props<T>) {
   return (
     <div ref={root} className={styles.choiceMenu} data-menu={name} data-board-filter={custom || undefined} data-open={open} onKeyDown={handleKeys}
       onBlur={event => { if (requested && event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) onOpenChange(name, false); }}>
-      <Button ref={trigger} id={id} type="button" variant="outline" className={styles.choiceTrigger} disabled={disabled}
-        aria-label={image ? name : undefined}
-        aria-description={!custom && image ? props.options.find(option => option.value === props.value)?.label : undefined}
-        aria-haspopup={custom ? undefined : "menu"} aria-expanded={open} aria-busy={requested && !open ? true : undefined}
+      {!drawer && <Button ref={trigger} id={id} type="button" variant="outline" className={styles.choiceTrigger} disabled={disabled}
+        aria-haspopup={custom ? undefined : "menu"} aria-expanded={open}
         aria-controls={`${id}-options`} onClick={() => onOpenChange(name, !requested)}>
-        {image ? <img src={image} alt="" width={64} height={64} draggable={false} /> : custom ? props.triggerLabel : name}
-      </Button>
-      <div ref={reveal} className={styles.choiceReveal} inert={!open} aria-hidden={!open}>
-        <div ref={list} id={`${id}-options`} role={custom ? "group" : "menu"} aria-labelledby={id} className={styles.choiceOptions}>
-          {custom ? props.children : props.options.map(option => (
-            <button key={option.value} type="button" role="menuitemradio" aria-checked={option.value === props.value}
-              aria-description={name === "Weapons" && option.value === props.value ? "Equipped. Close drawer" : undefined}
-              aria-label={option.image ? option.label : undefined} title={option.image ? option.label : undefined}
-              tabIndex={-1} className={styles.choiceOption} onClick={() => { close(); props.onSelect(option.value); }}>
-              {option.image && <img src={option.image} alt="" width={56} height={56} draggable={false}
-                onLoad={() => setIcons(current => ({ ...current, [option.image!]: true }))}
-                onError={() => setIcons(current => ({ ...current, [option.image!]: false }))} />}
-              {(!option.image || !icons[option.image]) && <span>{option.label}</span>}
-            </button>
-          ))}
+        {custom ? props.triggerLabel : name}
+      </Button>}
+      <div ref={reveal} className={styles.choiceReveal} inert={!drawer && !open} aria-hidden={!drawer && !open}>
+        <div ref={list} id={`${id}-options`} role={custom || (drawer && !open) ? "group" : "menu"}
+          aria-label={drawer ? name : undefined} aria-labelledby={drawer ? undefined : id} className={styles.choiceOptions}>
+          {custom ? props.children : options.map(option => {
+            const isDock = option === dock;
+            const isTrigger = isDock && !open;
+            const image = isTrigger ? props.triggerImage ?? option.image : option.image;
+            const label = image === option.image ? option.label : name;
+            return <button key={isDock ? "drawer-trigger" : option.value} value={option.value} ref={isDock ? trigger : undefined} type="button"
+              data-dock={isDock || undefined} disabled={disabled} inert={drawer && !open && !isDock}
+              role={isTrigger ? undefined : "menuitemradio"} aria-checked={isTrigger ? undefined : option.value === props.value}
+              aria-haspopup={isTrigger ? "menu" : undefined} aria-expanded={isTrigger ? false : undefined}
+              aria-description={isTrigger ? (props.value ? label : undefined) : isDock && props.value ? "Equipped. Close drawer" : undefined}
+              aria-label={isTrigger ? name : image ? label : undefined} title={image ? label : undefined}
+              tabIndex={isTrigger ? 0 : -1} className={styles.choiceOption} onClick={() => {
+                if (isTrigger) { onOpenChange(name, true); return; }
+                if (drawer && !isDock) {
+                  beforeSelection.current = new Map(Array.from(list.current!.querySelectorAll("button"),
+                    item => [item.value, position(item)]));
+                }
+                close();
+                props.onSelect(option.value);
+              }}>
+              {image && <img src={image} alt="" width={56} height={56} draggable={false}
+                onLoad={() => setIcons(current => ({ ...current, [image]: true }))}
+                onError={() => setIcons(current => ({ ...current, [image]: false }))} />}
+              {(!image || !icons[image]) && <span>{label}</span>}
+            </button>;
+          })}
         </div>
       </div>
     </div>
