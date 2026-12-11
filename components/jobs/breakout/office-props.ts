@@ -153,15 +153,15 @@ export function loadOfficeProps(scene: THREE.Scene, physics: OfficeDestruction, 
 
   const panelProxy = new THREE.MeshBasicMaterial({ visible: false });
   const printGeometry = new THREE.PlaneGeometry(1, 1);
-  const printTexture = officeTexture("office-print.webp", images);
-  const printMaterial = new THREE.MeshStandardMaterial({ map: printTexture, roughness: .93 });
+  const printMaterial = new THREE.MeshStandardMaterial({ roughness: .93 });
+  loadOfficeMap(printMaterial, "office-print.webp", images, resources);
   printMaterial.onBeforeCompile = shader => {
     shader.vertexShader = shader.vertexShader.replace("#include <common>", "#include <common>\nattribute vec4 printRect;")
       .replace("#include <uv_vertex>", `#include <uv_vertex>
         vec2 halfTexel = vec2(0.5 / 1024.0);
         vMapUv = printRect.xy + mix(halfTexel, printRect.zw - halfTexel, vMapUv);`);
   };
-  resources.push(panelProxy, printGeometry, printTexture, printMaterial);
+  resources.push(panelProxy, printGeometry, printMaterial);
   for (const { mesh } of [...panels, ...tops]) { mesh.material = panelProxy; mesh.castShadow = false; }
   const print = (parent: THREE.Object3D, tile: number, width: number, height: number, x: number, y: number, z: number) => {
     const marker = new THREE.Mesh(printGeometry, panelProxy); marker.scale.set(width, height, 1); marker.position.set(x, y, z);
@@ -270,13 +270,13 @@ export function loadOfficeProps(scene: THREE.Scene, physics: OfficeDestruction, 
   scene.add(notice);
   const noticeWidth = 1.55, noticeHeight = noticeWidth * 456 / 720;
   bit(notice, [noticeWidth, noticeHeight, .018], [0, 0, 0], 0xb9b8ab);
-  const noticeMap = officeTexture("break-free-notice.svg", images);
-  const noticeInk = new THREE.MeshStandardMaterial({ map: noticeMap, roughness: .71 });
+  const noticeInk = new THREE.MeshStandardMaterial({ roughness: .71 });
+  loadOfficeMap(noticeInk, "break-free-notice.svg", images, resources);
   const noticeFace = new THREE.Mesh(new THREE.PlaneGeometry(noticeWidth, noticeHeight), noticeInk);
   noticeFace.position.z = .010;
   noticeFace.receiveShadow = true;
   notice.add(noticeFace);
-  resources.push(noticeMap, noticeInk, noticeFace.geometry);
+  resources.push(noticeInk, noticeFace.geometry);
   physics.hangRearWallPicture(notice, new THREE.Vector3(noticeWidth / 2, noticeHeight / 2, .011));
 
   const batch = (name: string, material: THREE.Material, entries: BatchedDetail[], geometry = unitBox as THREE.BufferGeometry) => {
@@ -332,24 +332,32 @@ export function loadOfficeProps(scene: THREE.Scene, physics: OfficeDestruction, 
   return { ready, layout, updateDecorations, phone: { ...phone, held: heldPhone } };
 }
 
-function officeTexture(filename: string, manager: THREE.LoadingManager, base = "#e8e5d8") {
-  const texture = typeof document === "undefined" ? new THREE.Texture() : new THREE.TextureLoader(manager).load("/images/jobs-breakout/" + filename);
-  if (typeof document !== "undefined") {
-    const paper = document.createElement("canvas"); paper.width = paper.height = 1;
-    const context = paper.getContext("2d")!;
-    context.fillStyle = base; context.fillRect(0, 0, 1, 1);
-    texture.image = paper; texture.needsUpdate = true;
-  }
-  texture.colorSpace = THREE.SRGBColorSpace; texture.anisotropy = 4; return texture;
+function loadOfficeMap(material: THREE.MeshStandardMaterial | THREE.MeshBasicMaterial, filename: string,
+  manager: THREE.LoadingManager, resources: Resource[], base = [0xe8, 0xe5, 0xd8]) {
+  // The first frame can reach the GPU before the image arrives. Its 1px
+  // allocation cannot be resized, so swap maps while keeping the shader warm.
+  const placeholder = new THREE.DataTexture(new Uint8Array([...base, 255]), 1, 1);
+  placeholder.colorSpace = THREE.SRGBColorSpace;
+  placeholder.needsUpdate = true;
+  material.map = placeholder;
+  resources.push(placeholder);
+  if (typeof document === "undefined") return;
+  const texture = new THREE.TextureLoader(manager).load("/images/jobs-breakout/" + filename, loaded => {
+    material.map = loaded;
+    placeholder.dispose();
+  });
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.anisotropy = 4;
+  resources.push(texture);
 }
 
 /** The Network phone's already-composited display needs a single texture lookup. */
 function addCrackedIPhone(root: THREE.Group, resources: Resource[], images: THREE.LoadingManager) {
   const frame = new THREE.MeshStandardMaterial({ color: 0x26272b, metalness: .64, roughness: .31 });
   const glass = new THREE.MeshStandardMaterial({ color: 0x111318, metalness: .19, roughness: .21 });
-  const screen = officeTexture("network-cracked-screen.webp", images, "#24242b");
-  const display = new THREE.MeshBasicMaterial({ map: screen, toneMapped: false });
-  resources.push(frame, glass, screen, display);
+  const display = new THREE.MeshBasicMaterial({ toneMapped: false });
+  loadOfficeMap(display, "network-cracked-screen.webp", images, resources, [0x24, 0x24, 0x2b]);
+  resources.push(frame, glass, display);
   const outline = (width: number, height: number, radius: number) => {
     const shape = new THREE.Shape(), w = width / 2, h = height / 2;
     shape.moveTo(-w + radius, -h); shape.lineTo(w - radius, -h); shape.absarc(w - radius, -h + radius, radius, -Math.PI / 2, 0, false);

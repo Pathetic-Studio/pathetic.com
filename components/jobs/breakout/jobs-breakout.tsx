@@ -13,7 +13,7 @@ import { PostingDetail } from "./noticeboard-detail";
 import { NoticeboardBrowser } from "./noticeboard-browser";
 import { NoticeboardFilters } from "./noticeboard-filters";
 import { allPostings, filterPostings, postingType, type PostingFilters } from "./noticeboard-postings";
-import { boardLocationUrl, boardPathSlug, readBoardLocation, STOP_AT_FIELD_BEFORE_BOARD, type BoardLocation } from "./noticeboard-location";
+import { BOARD_PATH, boardLocationUrl, boardPathSlug, readBoardLocation, STOP_AT_FIELD_BEFORE_BOARD, type BoardLocation } from "./noticeboard-location";
 import type { StickerPaper } from "./sticker-paper";
 import { RoomInstructions } from "./room-instructions";
 import { WEAPONS, type WeaponId } from "./weapon-options";
@@ -153,6 +153,7 @@ export default function JobsBreakout({ jobs, postingColors, radioSource, present
         engine.current = new BreakoutEngine(target, jobs, {
           entry: () => location.current,
           ready: () => { if (!cancelled) { loaded = true; setReady(true); } },
+          openDrawer: () => { if (!cancelled) setOpenMenu("Weapons"); },
           update: next => {
             if (cancelled) return;
             setPhase(next.phase); setDestroyed(next.destroyed); setBoardStage(next.boardStage);
@@ -179,7 +180,7 @@ export default function JobsBreakout({ jobs, postingColors, radioSource, present
   }, [jobs, radioSource, presentation, noticeboard, teams, saveLocation]);
 
   useEffect(() => {
-    if (noticeboard) document.title = (job?.title ?? "Jobs") + " — Breakout preview | Pathetic";
+    if (noticeboard) document.title = (job?.title ?? "Jobs") + " | Pathetic";
   }, [job, noticeboard]);
 
   useEffect(() => () => {
@@ -204,7 +205,8 @@ export default function JobsBreakout({ jobs, postingColors, radioSource, present
   }, [job, noticeboard, contactOpen, newsletterOpen]);
 
   const overlayOpen = contactOpen || newsletterOpen || !!job;
-  const progress = phase === "landscape" ? 100 : Math.max(0, Math.min(100, destroyed));
+  const escaping = phase === "escaping";
+  const progress = escaping || phase === "landscape" ? 100 : Math.max(0, Math.min(100, destroyed));
   const controlsDisabled = !ready || failed || overlayOpen;
   const autoDestructDisabled = controlsDisabled || phase !== "office";
   const returningToField = useRef(false);
@@ -219,13 +221,15 @@ export default function JobsBreakout({ jobs, postingColors, radioSource, present
     if (process.env.NODE_ENV !== "development" || !drawerMode || phase !== "office") return;
     const devTools = document.querySelector("nextjs-portal")?.shadowRoot;
     if (!devTools) return;
-    // Keep the local dev badge usable beside the drawer without moving the site's controls.
+    // Keep the local dev badge out of both columns, even on narrow phones.
     const style = document.createElement("style");
-    style.textContent = '#devtools-indicator[style*="bottom:"][style*="left:"] { margin-left: 52px; }';
+    style.textContent = '#devtools-indicator[style*="bottom:"][style*="left:"] { bottom: auto !important; top: calc(76px + env(safe-area-inset-top)) !important; }';
     devTools.append(style);
     return () => style.remove();
   }, [drawerMode, phase]);
+  const finishInstructions = useCallback((gesture: boolean) => engine.current?.finishInstructions(gesture), []);
   const changeMenu = useCallback((name: BreakoutMenuName, open: boolean) => {
+    if (name === "Weapons") engine.current?.cancelDrawerEntry();
     setOpenMenu(current => open ? name : current === name ? null : current);
   }, []);
   const chooseLayout = (layout: JobLayout) => {
@@ -244,7 +248,10 @@ export default function JobsBreakout({ jobs, postingColors, radioSource, present
   };
 
   return (
-    <div ref={page} className={styles.page} data-breakout-preview data-presentation={presentation} data-board-stage={boardStage}>
+    <div ref={page} className={styles.page} data-fullscreen-page="jobs" data-presentation={presentation} data-board-stage={boardStage}>
+      {initialLocation.view === "office" && weaponOptions.map(item => (
+        <link key={item.value} rel="preload" as="image" href={item.image} media="(pointer: coarse), (max-width: 1024px)" />
+      ))}
       <div className={styles.sceneScroll} data-job-layout={jobLayout} data-overlay-open={overlayOpen}
         role={jobLayout === "overhead" ? "region" : undefined} aria-label={jobLayout === "overhead" ? "Scrollable job listings" : undefined}
         tabIndex={jobLayout === "overhead" ? 0 : undefined}>
@@ -260,14 +267,16 @@ export default function JobsBreakout({ jobs, postingColors, radioSource, present
           {!noticeboard && jobs.map((item, i) => <button key={item.key} hidden data-job-index={i} className={officeStyles.jobLabel} aria-expanded={job?.key === item.key} onClick={() => engine.current?.openJob(item)}>{item.title}</button>)}
         </div>
       </div>
-      {ready && !failed && phase === "office" && !overlayOpen && <RoomInstructions onDismiss={() => engine.current?.resumeSceneMedia(true)} />}
+      {ready && !failed && phase === "office" && !overlayOpen && <RoomInstructions onReady={finishInstructions} />}
       <div
         className={styles.controls}
         role="group"
         aria-label="Room controls"
-        hidden={overlayOpen || (!ready && noticeboard && initialLocation.view !== "office")}
+        hidden={failed || overlayOpen || (!ready && noticeboard && initialLocation.view !== "office")}
         data-disabled={controlsDisabled}
         data-landscape={phase === "landscape"}
+        data-escaping={escaping}
+        inert={escaping}
         onPointerDown={() => engine.current?.stopFiring()}
         onPointerMove={event => event.stopPropagation()}
         onPointerUp={event => { event.stopPropagation(); engine.current?.stopFiring(); }}
@@ -294,8 +303,8 @@ export default function JobsBreakout({ jobs, postingColors, radioSource, present
           </>
         ) : (
           <>
-            {drawerMode && phase === "office" && <BreakoutChoiceMenu name="Weapons"
-              triggerImage={weaponImage(weapon ?? (availableTools.includes("hammer") ? "hammer" : availableTools[0]) ?? "bat")}
+            {drawerMode && (phase === "office" || escaping) && <BreakoutChoiceMenu name="Weapons"
+              triggerImage={weaponImage(weapon ?? "hammer")}
               options={weaponOptions.filter(tool => availableTools.includes(tool.value))}
               value={weapon} disabled={controlsDisabled} open={openMenu === "Weapons"} onOpenChange={changeMenu}
               onSelect={id => engine.current?.selectDrawerTool(id)} />}
@@ -308,13 +317,16 @@ export default function JobsBreakout({ jobs, postingColors, radioSource, present
               </span>
             </div>
             <Button type="button" variant="outline" className={styles.actionButton} disabled={autoDestructDisabled}
-              onClick={() => engine.current?.autoDestruct()}>Destroy</Button>
+              onClick={() => engine.current?.autoDestruct()}>See Jobs</Button>
           </>
         )}
         <Button type="button" variant="outline" className={styles.actionButton} disabled={controlsDisabled} onClick={resetRoom}>Reset Room</Button>
       </div>
       {process.env.NODE_ENV === "development" && <DevFpsCounter />}
-      {failed && <div className={styles.error} role="status"><a href="/jobs">View open roles</a></div>}
+      {failed && <div className={styles.error} role="status">
+        <h1>Open roles</h1>
+        {jobs.map(item => <a key={item.key} href={`${BOARD_PATH}/${item.slug}`}>{item.title}</a>)}
+      </div>}
     </div>
   );
 }

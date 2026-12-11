@@ -1,6 +1,6 @@
 // The two routes have different layouts. This short-lived layer belongs to the
 // document so the last city frame survives the route change and shader warm-up.
-export const OFFICE_ROUTE = "/jobs-breakout";
+export const OFFICE_ROUTE = "/jobs";
 const GLYPHS = "01PATHETIC<>+/[]";
 const EXIT_MS = 540;
 const PULL_MS = 1950;
@@ -79,7 +79,7 @@ export function finishMatrixOfficeReturn() {
 
 export function warmMatrixOffice() {
   if (officeModule) return;
-  // Next skips Link prefetch in development. Start compiling the private office
+  // Next skips Link prefetch in development. Start compiling the office
   // route on approach as well, without downloading a second document.
   if (process.env.NODE_ENV === "development") {
     void fetch(OFFICE_ROUTE, { method: "HEAD", priority: "low" }).catch(() => {});

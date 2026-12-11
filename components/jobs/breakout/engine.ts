@@ -39,7 +39,7 @@ const isMeleeTool = (id: WeaponId | null): id is MeleeTool => id === "hammer" ||
 const isHiddenTool = (id: WeaponId): id is "star" | "pizza" => id === "star" || id === "pizza";
 const FLAT_STAR_ROTATION = new THREE.Quaternion().setFromEuler(new THREE.Euler(-Math.PI / 2, 0, 0));
 export type BreakoutState = { phase: Phase; weapon: WeaponId | null; drawerMode: boolean; availableTools: WeaponId[]; destroyed: number; prompt: string; locked: boolean; boardStage: BoardStage };
-type Callbacks = { entry(): BoardLocation; ready(): void; update(state: BreakoutState): void; job(job: JobsSceneJob): void; error(): void };
+type Callbacks = { entry(): BoardLocation; ready(): void; openDrawer(): void; update(state: BreakoutState): void; job(job: JobsSceneJob): void; error(): void };
 type Effect = { mesh: THREE.Mesh; velocity: THREE.Vector3; life: number; total: number };
 type DeskTool = { id: WeaponId; root: THREE.Group; hit: THREE.Mesh; home: THREE.Vector3; body?: Body; height: number; pickedUp?: boolean };
 type ReturningTool = { start: number; from: THREE.Vector3; to: THREE.Vector3; rotation: THREE.Quaternion; rest: THREE.Quaternion; duration?: number; arc?: number };
@@ -50,6 +50,7 @@ export class BreakoutEngine {
   private deskModel: MatrixDeskModel;
   private cityProp?: { body: Body; home: THREE.Vector3 };
   private deskLoading = false;
+  private deskReady = false;
   private entryPaint?: MatrixOfficePaint;
   private landscapeWarmupPending = false;
   private meadowRequested = false;
@@ -71,7 +72,9 @@ export class BreakoutEngine {
   private pigeon: PigeonFlyby;
   private tools: DeskTool[] = [];
   private computer: OfficeMonitor | null = null;
-  private pendingDrops = new Map<Body, { home: THREE.Vector3; at: number }>();
+  private pendingDrops = new Map<Body, { home: THREE.Vector3; delay: number }>();
+  private instructionsCleared = false;
+  private drawerEntry: { elapsed: number; settleUntil: number } | "pickup" | null = null;
   private held = new THREE.Group();
   private weaponScene = new THREE.Scene();
   private weaponCamera = new THREE.PerspectiveCamera(55, 1, .03, 10);
@@ -411,14 +414,16 @@ export class BreakoutEngine {
 
   private queueDrop(body: Body, home: THREE.Vector3, delay = .08) {
     const inRoom = (this.phase === "ready" || this.phase === "office") && !this.autoDemolition;
-    this.physics.setPropEnabled(body, inRoom && this.reducedMotion);
+    const immediate = this.reducedMotion && !this.drawerEntry;
+    this.physics.setPropEnabled(body, inRoom && immediate);
     if (!inRoom) return;
-    if (this.reducedMotion) this.physics.moveProp(body, home);
-    else this.pendingDrops.set(body, { home, at: this.time + delay });
+    if (immediate) this.physics.moveProp(body, home);
+    else this.pendingDrops.set(body, { home, delay });
   }
 
   private beginToolDrop() {
     this.pendingDrops.clear();
+    this.drawerEntry = this.drawerMode ? { elapsed: 0, settleUntil: 0 } : null;
     this.latteTool.root.traverse(part => { part.userData.weapon = "latte"; });
     if (this.computer) this.queueDrop(this.computer.body, this.computer.home, .20);
     if (this.cityProp) this.queueDrop(this.cityProp.body, this.cityProp.home, .11);
@@ -429,15 +434,46 @@ export class BreakoutEngine {
     });
   }
 
-  private updateToolDrop() {
-    if (!this.pendingDrops.size) return;
-    if (this.phase !== "office" || this.autoDemolition) { this.pendingDrops.clear(); return; }
+  finishInstructions(gesture: boolean) {
+    this.instructionsCleared = true;
+    if (gesture) this.resumeSceneMedia(true);
+  }
+
+  cancelDrawerEntry() {
+    this.drawerEntry = null;
+  }
+
+  private updateToolDrop(dt: number) {
+    if (!this.pendingDrops.size && !this.drawerEntry) return;
+    if (this.phase !== "office" || this.autoDemolition) {
+      this.pendingDrops.clear(); this.drawerEntry = null; return;
+    }
+    if (!this.drawerMode) this.drawerEntry = null;
+    // Stream models behind the instructions, but start their stagger on dismissal.
+    const entry = this.drawerEntry;
+    if (entry && (!this.instructionsCleared || this.entryPaint)) return;
     for (const [body, drop] of this.pendingDrops) {
-      if (this.time < drop.at) continue;
+      drop.delay -= dt;
+      if (!this.reducedMotion && drop.delay > 0) continue;
       this.pendingDrops.delete(body);
       this.physics.setPropEnabled(body, true);
-      this.physics.moveProp(body, drop.home.clone().add(new THREE.Vector3(0, .40, 0)));
+      this.physics.moveProp(body, this.reducedMotion ? drop.home : drop.home.clone().add(new THREE.Vector3(0, .40, 0)));
+      if (entry && entry !== "pickup" && !this.reducedMotion) entry.settleUntil = this.time + .42;
     }
+    if (!entry) return;
+    if (entry === "pickup") {
+      if (this.pickup.active) return;
+      this.drawerEntry = null;
+      if (this.weapon) this.callbacks.openDrawer();
+      return;
+    }
+    entry.elapsed += dt;
+    // A delayed model can still join the desk later. Don't stall the whole introduction.
+    if (this.pendingDrops.size || this.time < entry.settleUntil || (!this.deskReady && entry.elapsed < 2)) return;
+    this.drawerEntry = null;
+    if (this.weapon || this.dragging || this.officeGrab) return;
+    this.equip(this.tools.some(tool => tool.id === "hammer" && tool.body) ? "hammer" : "bat");
+    if (this.weapon) this.drawerEntry = "pickup";
   }
 
   private async loadPistol() {
@@ -553,6 +589,7 @@ export class BreakoutEngine {
         this.queueDrop(this.cityProp.body, this.cityProp.home);
       }),
     ]);
+    this.deskReady = true;
   }
 
   private async openDirectEntry() {
@@ -612,6 +649,7 @@ export class BreakoutEngine {
       if (initialView === "office" && !this.paused && !document.hidden) this.impactAudio.prepare();
       await roomAssets;
       if (this.disposed) return;
+      this.deskReady = true;
       if (this.deskModel.root.visible) this.physics.addProp(this.deskModel.root, this.deskModel.half, .95);
       this.tools.forEach(tool => this.addToolBody(tool));
       const entry = this.callbacks.entry();
@@ -1071,7 +1109,7 @@ export class BreakoutEngine {
       e.preventDefault();
       // A second mouse button does not dispatch pointerdown while the first
       // is held. Also release here so right-click works during firing/swinging.
-      if (this.phase === "office" && this.weapon) this.dropTool();
+      if (this.phase === "office" && this.weapon && (e as PointerEvent).pointerType !== "touch") this.dropTool();
     });
     this.listen(this.host, "pointerover", ((event: PointerEvent) => {
       if (event.pointerType === "touch") return;
@@ -1108,27 +1146,21 @@ export class BreakoutEngine {
       if (this.jobLayout === "overhead" || this.boardOpen || this.viewTravel) return;
       if (e.button === 0 && e.pointerType !== "touch") this.resumeSceneMedia(true);
       if (this.beginStarDrag(e) || this.beginCorpseDrag(e) || this.beginOfficeGrab(e)) return;
-      this.touchedHeldTool = e.pointerType === "touch" && this.drawerMode && this.phase === "office" && this.hitHeldTool() ? this.weapon : null;
-      if (!this.touchedHeldTool && e.pointerType === "touch" && (isMeleeTool(this.weapon) || this.weapon === "star") && this.phase === "office") {
-        const previous = this.weapon;
-        this.interact(true);
-        if (this.weapon !== previous) return;
-        if (!this.pickup.active) {
-          this.shooting = true; this.firingPointer = e.pointerId;
-          canvas.setPointerCapture(e.pointerId); this.shoot();
-        }
-        e.preventDefault(); return;
-      }
-      if (e.pointerType === "touch" || e.button === 2) {
+      const officeTouch = e.pointerType === "touch" && this.phase === "office";
+      this.touchedHeldTool = officeTouch && this.drawerMode && this.hitHeldTool() ? this.weapon : null;
+      // An empty hand or a tap on the held model needs tap detection on release.
+      // Anywhere else in the room, start the action immediately, like a mouse press.
+      if ((e.pointerType === "touch" && (!officeTouch || !this.weapon || this.touchedHeldTool)) || e.button === 2) {
         this.dragging = true; this.dragPointer = e.pointerId; this.dragX = e.clientX; this.dragY = e.clientY; this.dragDistance = 0; canvas.setPointerCapture(e.pointerId); return;
       }
       if (e.button === 0) {
+        if (officeTouch) e.preventDefault();
         const equipped = this.weapon;
         this.interact();
         // Picking a tool up is one action; it must not also fire it.
-        if (this.phase === "office" && this.weapon && equipped === this.weapon) {
+        if (this.phase === "office" && !this.autoDemolition && this.weapon && equipped === this.weapon) {
           this.shooting = true; this.firingPointer = e.pointerId;
-          if (this.weapon === "star") canvas.setPointerCapture(e.pointerId);
+          if (officeTouch || this.weapon === "star") canvas.setPointerCapture(e.pointerId);
         }
       }
     }) as EventListener);
@@ -1166,10 +1198,12 @@ export class BreakoutEngine {
         }
       } else if (this.pigeon.isCorpseDragging) this.moveCorpseDrag(e);
       else if (this.starDrag) this.moveStarDrag(e);
-      else if (e.pointerType === "touch" && e.pointerId === this.firingPointer && (isMeleeTool(this.weapon) || this.weapon === "star")) this.updatePointer(e);
+      else if (e.pointerType === "touch" && e.pointerId === this.firingPointer) this.updatePointer(e);
       else if (document.pointerLockElement === canvas) this.look(e.movementX, e.movementY);
       else if (this.dragging && e.pointerId === this.dragPointer) {
-        const dx = e.clientX - this.dragX, dy = e.clientY - this.dragY; this.look(dx, dy); this.dragDistance += Math.abs(dx) + Math.abs(dy); this.dragX = e.clientX; this.dragY = e.clientY;
+        const dx = e.clientX - this.dragX, dy = e.clientY - this.dragY;
+        if (e.pointerType !== "touch" || this.phase === "landscape") this.look(dx, dy);
+        this.dragDistance += Math.abs(dx) + Math.abs(dy); this.dragX = e.clientX; this.dragY = e.clientY;
       } else if (overBoard || e.target === canvas || (this.phase === "landscape" && e.pointerType !== "touch" && e.target instanceof Element && e.target.closest("[data-active-job]"))) this.updatePointer(e);
       this.updateCursor();
     }) as EventListener);
@@ -1262,8 +1296,7 @@ export class BreakoutEngine {
 
   selectDrawerTool(id: WeaponId) {
     this.resumeSceneMedia(true);
-    if (this.weapon === id) this.dropTool();
-    else this.equip(id);
+    this.equip(id);
   }
 
   private hitHeldTool() {
@@ -1288,6 +1321,7 @@ export class BreakoutEngine {
     if (id === "star" && !this.starAvailable) return;
     const selected = this.tools.find(tool => tool.id === id);
     if (!selected?.body) return;
+    this.drawerEntry = null;
     this.pendingDrops.delete(selected.body);
     this.finishOfficeGrab();
     if (this.weapon) this.dropTool();
@@ -1327,6 +1361,7 @@ export class BreakoutEngine {
 
   private dropTool() {
     if (!this.weapon || this.phase !== "office" || this.paused || this.autoDemolition) return;
+    this.drawerEntry = null;
     const tool = this.tools.find(item => item.id === this.weapon)!;
     if (!tool.body) return;
     const art = tool.root.children.find(child => child !== tool.hit)!;
@@ -1965,7 +2000,7 @@ export class BreakoutEngine {
       if (this.fpsSamples.length > 180) this.fpsSamples.shift();
     }
     this.updateAutoDestruction();
-    this.updateToolDrop();
+    this.updateToolDrop(dt);
     if (this.active && this.phase !== "escaping" && this.jobLayout !== "overhead" && !this.boardOpen && !this.viewTravel &&
         !this.autoDemolition && !this.starDrag && !this.pigeon.isCorpseDragging) this.updateMovement(dt);
     if (this.phase === "escaping" && this.escapePath) {

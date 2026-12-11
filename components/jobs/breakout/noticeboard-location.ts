@@ -2,7 +2,7 @@ import { allPostings, type PostingFilters } from "./noticeboard-postings";
 
 export type BoardView = "office" | "jobs" | "board";
 export type BoardLocation = { view: BoardView; filters: PostingFilters; slug?: string };
-export const BOARD_PATH = "/jobs-breakout";
+export const BOARD_PATH = "/jobs";
 export const STOP_AT_FIELD_BEFORE_BOARD = false;
 
 /** An empty slug identifies the room/board. Other site routes belong to Next. */

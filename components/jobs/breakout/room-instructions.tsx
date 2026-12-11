@@ -7,11 +7,13 @@ import styles from "./jobs-breakout.module.css";
 const sessionKey = "pathetic.jobs-breakout.instructions";
 let shownWithoutStorage = false;
 
-export function RoomInstructions({ onDismiss }: { onDismiss(): void }) {
+export function RoomInstructions({ onReady }: { onReady(gesture: boolean): void }) {
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => {
-    try { if (sessionStorage.getItem(sessionKey)) return; }
-    catch { if (shownWithoutStorage) return; }
+    let seen = shownWithoutStorage;
+    try { seen = !!sessionStorage.getItem(sessionKey); }
+    catch { /* Use the in-memory flag when storage is unavailable. */ }
+    if (seen) { onReady(false); return; }
 
     const dialogEl = dialog.current!;
     const root = document.documentElement;
@@ -29,11 +31,11 @@ export function RoomInstructions({ onDismiss }: { onDismiss(): void }) {
     observer.observe(root, { attributes: true, attributeFilter: ["data-matrix-office-passage"] });
     show();
     return () => { observer.disconnect(); cancelAnimationFrame(frame); };
-  }, []);
+  }, [onReady]);
 
   const dismiss = () => {
     dialog.current?.close();
-    onDismiss();
+    onReady(true);
   };
   return (
     <dialog ref={dialog} className={styles.instructions} aria-labelledby="breakout-instructions"

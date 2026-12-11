@@ -35,6 +35,7 @@
 .viewport canvas { display: block; width: 100%; height: 100%; outline: none; touch-action: none; opacity: 0; transition: opacity 450ms ease; }
 .viewport[data-ready="true"] canvas { opacity: 1; }
 .viewport > canvas[data-first-frame] { opacity: 1; transition: none; }
+.viewport[data-phase="office"] > canvas { -webkit-touch-callout: none; user-select: none; }
 .officePoster, .officePoster img { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 .officePoster img { object-fit: cover; }
 .viewport:has(> canvas[data-first-frame]) .officePoster,
@@ -232,6 +233,23 @@
 }
 .controls > * { pointer-events: auto; }
 .controls[hidden] { display: none; }
+/* Keep the final meter reading visible for a beat as the camera takes off. */
+.controls[data-escaping="true"] > * {
+  pointer-events: none;
+  animation: controlsOut .32s cubic-bezier(.55,0,.8,.55) both;
+}
+.controls[data-escaping="true"] > .actionButton { animation-delay: .045s; }
+.controls[data-escaping="true"] > .actionButton:last-child { animation-delay: .09s; }
+.controls[data-escaping="true"] > .meter { animation-delay: .18s; }
+.controls[data-landscape="true"] > * { animation: controlsIn .34s cubic-bezier(.18,.85,.28,1) both; }
+@keyframes controlsOut {
+  from { opacity: 1; translate: 0 0; }
+  to { opacity: 0; translate: 0 28px; visibility: hidden; }
+}
+@keyframes controlsIn {
+  from { opacity: 0; translate: 0 16px; }
+  to { opacity: 1; translate: 0 0; }
+}
 .instructions {
   position: fixed;
   inset: 0;
@@ -321,50 +339,73 @@
 }
 .choiceOption span { position: relative; }
 .choiceMenu[data-menu="Weapons"] {
-  --tool-size: clamp(52px, 15vw, 64px);
+  --tool-size: clamp(46px, min(15vw, (100dvh - var(--control-bottom) - 80px - env(safe-area-inset-top)) / 4), 62px);
   position: fixed;
-  left: 0;
-  bottom: 0;
-  display: grid;
+  left: max(var(--control-gutter), env(safe-area-inset-left));
+  bottom: var(--control-bottom);
   width: var(--tool-size);
-  aspect-ratio: 1;
+  height: var(--tool-size);
   border: 0;
   background: transparent;
 }
 .choiceMenu[data-menu="Weapons"] .choiceTrigger {
-  height: 100%; padding: 0; background: transparent;
+  height: 100%; padding: 5px; background: transparent;
 }
-.choiceTrigger img {
-  width: 100%; height: 100%; object-fit: contain; pointer-events: none;
-  filter: drop-shadow(0 0 1px white) drop-shadow(0 2px 2px rgb(0 0 0 / 55%));
+.choiceMenu[data-menu="Weapons"] img {
+  display: block; width: 100%; height: 100%; object-fit: contain; pointer-events: none;
+  filter: drop-shadow(0 0 2px rgb(0 0 0 / 60%));
 }
 .choiceMenu[data-menu="Weapons"] .choiceReveal {
   position: absolute;
   left: 0;
-  bottom: calc(100% + 4px);
+  bottom: 0;
+  overflow: visible;
+  visibility: hidden;
   width: max-content;
-  max-width: 100vw;
-  background: #fff;
+  height: auto;
+  pointer-events: none;
 }
 .choiceMenu[data-menu="Weapons"] .choiceOptions {
-  display: grid;
-  grid-template-columns: repeat(3, var(--tool-size));
-  gap: 2px;
-  padding: 3px;
-  max-height: calc(100dvh - var(--tool-size) - 72px - env(safe-area-inset-top));
-  border: 1px solid #111;
+  position: relative;
+  flex-flow: row wrap-reverse;
+  width: calc(2 * var(--tool-size));
+  gap: 0;
+  padding: 0;
+  max-height: none;
+  overflow: visible;
+  opacity: 1;
 }
 .choiceMenu[data-menu="Weapons"] .choiceOption {
+  position: relative;
+  flex: 0 0 50%;
   height: var(--tool-size);
-  padding: 4px;
-  border: 1px solid transparent;
+  padding: 5px;
+  pointer-events: auto;
 }
-.choiceMenu[data-menu="Weapons"] .choiceOption[aria-checked="true"] { border-color: #111; background: #efefed; }
-.choiceMenu[data-menu="Weapons"] .choiceOption img { display: block; width: 100%; height: 100%; object-fit: contain; pointer-events: none; }
+.choiceMenu[data-menu="Weapons"] .choiceOption[data-anchor] { order: -1; }
+.choiceMenu[data-menu="Weapons"] .choiceOption[aria-checked="true"] { z-index: 1; }
+.choiceMenu[data-menu="Weapons"] .choiceOption img {
+  transform: scale(.84);
+  transition: transform .2s cubic-bezier(.2,.8,.25,1), filter .18s ease;
+}
+.choiceMenu[data-menu="Weapons"] .choiceOption[aria-checked="true"] img { transform: scale(1); }
+.choiceMenu[data-menu="Weapons"][data-open="true"] .choiceOption[aria-checked="true"] img {
+  transform: scale(1.16);
+  filter: drop-shadow(0 0 3px #d8ff56) drop-shadow(0 0 7px #d8ff56);
+}
+.choiceMenu[data-menu="Weapons"] .choiceOption span {
+  position: absolute;
+  inset: 2px;
+  display: grid;
+  place-content: center;
+  color: white;
+  text-shadow: 0 0 3px black, 0 0 6px black;
+  font: bold 11px/1 var(--font-sans), sans-serif;
+}
 .choiceMenu[data-menu="Filter"] .choiceOptions { padding-inline: 1px; }
 .choiceMenu[data-menu="Filter"] .choiceOption { padding-inline: 7px 0; }
 .choiceOption[aria-checked="true"], .page[data-keyboard-navigation] .choiceOption:focus-visible { color: #111; }
-.choiceOption[aria-checked="true"] span::before {
+.choiceOption[aria-checked="true"] span:only-child::before {
   content: "";
   position: absolute;
   left: -9px;
@@ -410,7 +451,12 @@
   .choiceMenu:not([data-menu="Weapons"])[data-open="true"] .choiceTrigger:hover { background: #fff; color: #111; }
   .choiceOption:hover { color: #111; }
 }
-.error { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); }
+.error {
+  position: absolute; inset: 0; z-index: 5;
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 18px; background: #fff; font-size: 1.25rem;
+}
+.error h1 { font-size: 2rem; font-weight: bold; }
 .error a { color: #111; text-underline-offset: 3px; }
 @media (pointer: coarse), (max-width: 800px) {
   .page { --control-bottom: calc(16px + env(safe-area-inset-bottom)); }
@@ -424,4 +470,9 @@
 @media (max-width: 360px) {
   .controls { --control-gutter: 12px; gap: 6px; }
 }
-@media (prefers-reduced-motion: reduce) { .viewport canvas, .controls, .meterFill, .choiceMenu[data-menu="View"] { transition: none; } }
+@media (prefers-reduced-motion: reduce) {
+  .viewport canvas, .controls, .meterFill, .choiceMenu[data-menu="View"],
+  .choiceMenu[data-menu="Weapons"] .choiceOption img { transition: none; }
+  .controls[data-escaping="true"] > *, .controls[data-landscape="true"] > * { animation: none; }
+  .controls[data-escaping="true"] { visibility: hidden; }
+}

@@ -23,7 +23,6 @@ const studioIntro = block("normal",
 );
 const studioTeam = block("normal", "We're a small NYC team that makes work seen by millions, and we take our unserious work very seriously.");
 
-// Openings on the unlisted noticeboard are managed independently of the public Jobs page.
 export const BREAKOUT_JOBS: JobsSceneJob[] = [
   {
     key: "creative-producer",

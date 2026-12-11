@@ -10,6 +10,11 @@ const nextConfig = {
   async redirects() {
     return [
       {
+        source: '/jobs-breakout/:path*',
+        destination: '/jobs/:path*',
+        permanent: true,
+      },
+      {
         source: '/case-study/:path*',
         destination: '/work/:path*',
         permanent: true,

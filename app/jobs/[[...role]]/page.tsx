@@ -5,6 +5,7 @@ import { BREAKOUT_JOBS, jobsWithNoticeboardColors, type NoticeboardColors } from
 import { readBoardLocation } from "@/components/jobs/breakout/noticeboard-location";
 import { postingType } from "@/components/jobs/breakout/noticeboard-postings";
 import { DEFAULT_OFFICE_RADIO_TRACK } from "@/lib/office-radio";
+import { fetchJobsPage } from "@/sanity/lib/fetch-jobs-page";
 
 type Params = { role?: string[] };
 type PageProps = { params: Promise<Params>; searchParams: Promise<Record<string, string | string[] | undefined>> };
@@ -18,10 +19,12 @@ function roleForPath({ role }: Params) {
 
 export async function generateMetadata({ params }: PageProps): Promise<Metadata> {
   const job = roleForPath(await params);
+  const data = await fetchJobsPage().catch(() => null);
+  const isProduction = process.env.NEXT_PUBLIC_SITE_ENV === "production";
   return {
-    title: { absolute: (job?.title ?? "Jobs") + " — Breakout preview | Pathetic" },
-    description: job?.summary?.split("\n")[0],
-    robots: { index: false, follow: false },
+    title: { absolute: job ? job.title + " | Pathetic" : data?.meta_title || "Jobs | Pathetic" },
+    description: job?.summary?.split("\n")[0] || data?.meta_description || "Find open roles and come work with Pathetic.",
+    robots: { index: isProduction && !data?.noindex, follow: isProduction },
   };
 }
 
@@ -42,7 +45,7 @@ async function loadPostingColors() {
 
 export const dynamic = "force-dynamic";
 
-export default async function JobsBreakoutPreview({ params, searchParams }: PageProps) {
+export default async function JobsRoute({ params, searchParams }: PageProps) {
   const job = roleForPath(await params);
   const radioSource = process.env.NEXT_PUBLIC_OFFICE_RADIO_AUDIO_URL?.trim() || DEFAULT_OFFICE_RADIO_TRACK;
   const query = await searchParams;

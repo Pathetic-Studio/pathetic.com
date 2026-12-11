@@ -136,7 +136,26 @@ for (const pointerType of ['mouse', 'touch']) {
   assert.equal(uses, 1, 'Picking up or swapping a tool must not also activate it');
 }
 
-// The visible held model shares the look gesture. Only a completed tap drops it.
+// A touch owns the action until release, without swivelling the room.
+for (const weapon of [...deskTools, 'pizza', 'star']) {
+  for (const ending of ['pointerup', 'pointercancel', 'lostpointercapture']) {
+    const { state, dispatch, canvas, window, captures, clicks } = setup();
+    Object.assign(state, { phase: 'office', drawerMode: true, weapon });
+    const touch = { pointerType: 'touch', pointerId: 7 };
+    dispatch(canvas, 'pointerdown', touch);
+    assert(state.shooting && captures.has(7) && !state.dragging, weapon);
+    assert.equal(clicks.length, 1, 'A touch acts on press');
+    dispatch(window, 'pointermove', { ...touch, clientX: 750, clientY: 175 });
+    assert.deepEqual(state.pointer.toArray(), [.5, .5]);
+    assert.deepEqual([state.yaw, state.pitch], [0, 0]);
+    assert(state.shooting);
+    dispatch(ending === 'lostpointercapture' ? canvas : window, ending, { ...touch, buttons: 0 });
+    assert(!state.shooting && state.firingPointer === null && !captures.has(7));
+    assert.equal(clicks.length, 1, 'Release does not repeat the initial action');
+  }
+}
+
+// Only a completed tap on the held model drops it.
 {
   const { state, leftClick, dispatch, canvas, window, clicks } = setup();
   let drops = 0;
@@ -146,11 +165,18 @@ for (const pointerType of ['mouse', 'touch']) {
   dispatch(canvas, 'pointerdown', touch);
   dispatch(window, 'pointermove', { ...touch, clientX: 545 });
   dispatch(window, 'pointerup', touch);
+  assert.deepEqual([state.yaw, state.pitch], [0, 0]);
   dispatch(canvas, 'pointerdown', touch);
   dispatch(window, 'pointercancel', touch);
   assert.equal(drops, 0);
   leftClick(touch);
   assert.equal(drops, 1);
+  assert.equal(clicks.length, 0);
+  state.weapon = null;
+  dispatch(canvas, 'pointerdown', touch);
+  dispatch(window, 'pointermove', { ...touch, clientX: 650, clientY: 180 });
+  dispatch(window, 'pointerup', touch);
+  assert.deepEqual([state.yaw, state.pitch], [0, 0], 'An empty-handed swipe keeps the room still');
   assert.equal(clicks.length, 0);
 }
 

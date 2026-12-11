@@ -6,6 +6,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { createRequire } from "node:module";
 import ts from "typescript";
 import * as THREE from "three";
+import nextConfig from "../next.config.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const dir = await fs.mkdtemp(path.join(os.tmpdir(), "jobs-noticeboard-"));
@@ -25,7 +26,7 @@ try {
   await transpile("noticeboard-location", "location.mjs");
   const { readBoardLocation, boardLocationUrl, boardPathSlug } = await import(pathToFileURL(path.join(dir, "location.mjs")));
   const location = (query, slug) => readBoardLocation(new URLSearchParams(query), ["Production", "Creative", "Design"], slug);
-  const shared = new URL("https://example.com/jobs-breakout?campaign=site#open");
+  const shared = new URL("https://example.com/jobs?campaign=site#open");
   for (const [query, view, source, team] of [
     ["", "office", null, null], ["view=jobs", "board", null, null], ["view=board", "board", null, null],
     ["source=partners", "board", "partner", null], ["view=jobs&source=pathetic", "board", "pathetic", null],
@@ -60,16 +61,19 @@ try {
     const direct = location("view=jobs&source=partner&type=design&q=remote", slug);
     assert.equal(direct.view, "board");
     const url = boardLocationUrl(shared, direct);
-    assert.equal(url.pathname, "/jobs-breakout/" + slug);
+    assert.equal(url.pathname, "/jobs/" + slug);
     assert(!url.searchParams.has("view"));
     assert.deepEqual(location(url.search, boardPathSlug(url.pathname + "/")), direct);
     const close = boardLocationUrl(url, { view: "board", filters: direct.filters });
-    assert.equal(close.pathname, "/jobs-breakout"); assert.equal(close.hash, "#open");
+    assert.equal(close.pathname, "/jobs"); assert.equal(close.hash, "#open");
     assert.deepEqual(location(close.search).filters, direct.filters);
     assert.equal(close.searchParams.get("campaign"), "site");
   }
-  assert.equal(boardPathSlug("/jobs-breakout"), "");
-  for (const p of ["/jobs", "/jobs-breakout-old/designer", "/jobs-breakout/designer/extra"]) assert.equal(boardPathSlug(p), undefined);
+  assert.equal(boardPathSlug("/jobs"), "");
+  for (const p of ["/jobs-breakout", "/jobs-breakout/designer", "/jobs-old/designer", "/jobs/designer/extra"]) assert.equal(boardPathSlug(p), undefined);
+  assert((await nextConfig.redirects()).some(rule =>
+    rule.source === "/jobs-breakout/:path*" && rule.destination === "/jobs/:path*" && rule.permanent
+  ), "Old bookmarks for the room and individual jobs should redirect");
   const edited = jobsWithNoticeboardColors({ account_manager: { textColor: { hex: "#382038" } } });
   const editedAccount = edited.find(job => job.slug === account.slug);
   assert.equal(editedAccount.textColor, "#382038"); assert.equal(editedAccount.panelColor, account.panelColor);
