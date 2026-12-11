@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import type { Body } from "cannon-es";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
-import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
+import { HDRLoader } from "three/examples/jsm/loaders/HDRLoader.js";
 import { OfficeDestruction, BREAKOUT_TARGET } from "./destruction";
 import { OfficeEquipment } from "./office-equipment";
 import { OfficeMonitor } from "./office-monitor";
@@ -38,7 +38,7 @@ export type BoardStage = "field" | "approaching" | "reading" | "leaving";
 const isMeleeTool = (id: WeaponId | null): id is MeleeTool => id === "hammer" || id === "bat";
 const isHiddenTool = (id: WeaponId): id is "star" | "pizza" => id === "star" || id === "pizza";
 const FLAT_STAR_ROTATION = new THREE.Quaternion().setFromEuler(new THREE.Euler(-Math.PI / 2, 0, 0));
-export type BreakoutState = { phase: Phase; weapon: WeaponId | null; drawerMode: boolean; latteSpent: boolean; pizzaAvailable: boolean; starAvailable: boolean; destroyed: number; prompt: string; locked: boolean; boardStage: BoardStage };
+export type BreakoutState = { phase: Phase; weapon: WeaponId | null; drawerMode: boolean; availableTools: WeaponId[]; destroyed: number; prompt: string; locked: boolean; boardStage: BoardStage };
 type Callbacks = { entry(): BoardLocation; ready(): void; update(state: BreakoutState): void; job(job: JobsSceneJob): void; error(): void };
 type Effect = { mesh: THREE.Mesh; velocity: THREE.Vector3; life: number; total: number };
 type DeskTool = { id: WeaponId; root: THREE.Group; hit: THREE.Mesh; home: THREE.Vector3; body?: Body; height: number; pickedUp?: boolean };
@@ -48,8 +48,11 @@ type StarDrag = { star: JobStar; pointerId: number; x: number; y: number; thresh
 
 export class BreakoutEngine {
   private deskModel: MatrixDeskModel;
+  private cityProp?: { body: Body; home: THREE.Vector3 };
+  private deskLoading = false;
   private entryPaint?: MatrixOfficePaint;
   private landscapeWarmupPending = false;
+  private meadowRequested = false;
   private renderer: THREE.WebGLRenderer;
   private scene = new THREE.Scene();
   private camera = new THREE.PerspectiveCamera(65, 1, 0.06, 450);
@@ -64,10 +67,11 @@ export class BreakoutEngine {
   private shaderWarmups = new Set<Promise<unknown>>();
   private environment: ReturnType<typeof buildEnvironment>;
   private lighting: ReturnType<typeof createBreakoutLighting>;
+  private reflectionsReady: Promise<void>;
   private pigeon: PigeonFlyby;
   private tools: DeskTool[] = [];
   private computer: OfficeMonitor | null = null;
-  private computerDropPending = false;
+  private pendingDrops = new Map<Body, { home: THREE.Vector3; at: number }>();
   private held = new THREE.Group();
   private weaponScene = new THREE.Scene();
   private weaponCamera = new THREE.PerspectiveCamera(55, 1, .03, 10);
@@ -159,8 +163,6 @@ export class BreakoutEngine {
 
 
   private equipStart = -10;
-  private toolDropStart = -1;
-  private toolDropIndex = 0;
   private landscapeArrival = -1;
   private recoil = 0;
   private yaw = 0;
@@ -179,15 +181,21 @@ export class BreakoutEngine {
   private cleanup: (() => void)[] = [];
   private lastState = "";
   private compact: boolean;
+  private usingRoomResolution = false;
+  private lowRoomResolution = false;
+  private roomSampleSeconds = 0;
+  private roomSampleFrames = 0;
+  private lastIdlePaint = -Infinity;
+  private lastReelFrame = -1;
+  private lastIdleView = new THREE.Matrix4();
   private drawerMode = false;
   private reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
   constructor(private host: HTMLElement, private jobs: JobsSceneJob[], private callbacks: Callbacks, radioSource: string, presentation: "noticeboard" | "stars") {
     this.compact = matchMedia("(pointer: coarse)").matches || host.clientWidth < 800;
     this.camera.fov = this.compact ? 78 : 62;
-    this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false, powerPreference: "high-performance" });
+    this.renderer = new THREE.WebGLRenderer({ antialias: !this.compact, alpha: false, powerPreference: "high-performance" });
     this.radioSound = takeOfficeRadio(radioSource);
-    this.renderer.setPixelRatio(Math.min(devicePixelRatio, this.compact ? 1.5 : 1.75));
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1;
@@ -200,8 +208,15 @@ export class BreakoutEngine {
     this.scene.background = new THREE.Color(0xc6d2d1);
     this.scene.fog = new THREE.Fog(0x9fc4df, 140, 700);
     this.lighting = createBreakoutLighting(this.scene, this.resources, this.compact);
-    const pmrem = new THREE.PMREMGenerator(this.renderer), room = new RoomEnvironment();
-    const env = pmrem.fromScene(room, 0.04, .1, 100, { size: 64 }); this.scene.environment = env.texture; this.scene.environmentIntensity = .14; this.resources.push(env); room.dispose(); pmrem.dispose();
+    // This cube-UV atlas is the prefiltered RoomEnvironment used by both scenes.
+    // Baking it once saves a sequence of offscreen GPU passes on every visit.
+    this.reflectionsReady = new HDRLoader().loadAsync("/images/jobs-breakout/office-reflections.hdr").then(texture => {
+      if (this.disposed) { texture.dispose(); return; }
+      texture.mapping = THREE.CubeUVReflectionMapping;
+      this.scene.environment = this.weaponScene.environment = texture;
+      this.resources.push(texture);
+    }).catch(() => { /* The office fixtures still light the room if the reflection map is unavailable. */ });
+    this.scene.environmentIntensity = .14;
     this.physics = new OfficeDestruction(this.scene, this.compact ? 48 : 80, this.impactAudio);
     this.environment = buildEnvironment(this.scene, this.physics, this.resources, this.compact);
     this.deskModel = new MatrixDeskModel(this.environment.office.layout.tableY, this.resources, matrixCityView());
@@ -213,7 +228,6 @@ export class BreakoutEngine {
     this.lighting.attachFixtures(this.environment.fixtures);
     this.player.set(0, 2.85, this.compact ? 4 : 2.6);
     this.camera.position.copy(this.player); this.camera.rotation.order = "YXZ"; this.scene.add(this.camera);
-    this.weaponScene.environment = env.texture;
     this.weaponScene.environmentIntensity = .35;
     this.weaponScene.add(new THREE.HemisphereLight(0xfff2da, 0x45443b, .65));
     const weaponLight = new THREE.DirectionalLight(0xfff2da, 1.7); weaponLight.position.set(-2, 4, 2); this.weaponScene.add(weaponLight);
@@ -360,25 +374,23 @@ export class BreakoutEngine {
     model.position.z -= (bounds.min.z + bounds.max.z) / 2;
   }
 
-  private addToolPhysics() {
-    this.tools.forEach(tool => {
-      if (tool.body) return;
-      tool.root.position.copy(this.deskToolPosition(tool.id));
-      const art = tool.root.children.find(child => child !== tool.hit)!;
-      art.updateWorldMatrix(true, true);
-      const bounds = new THREE.Box3().setFromObject(art), size = bounds.getSize(new THREE.Vector3());
-      const center = tool.root.worldToLocal(bounds.getCenter(new THREE.Vector3()));
-      // Give the display a centred rigid body while keeping its feet exactly
-      // on the tabletop. The pickup proxy follows the same physical transform.
-      art.position.sub(center); tool.root.position.add(center);
-      tool.height = size.y;
-      tool.hit.position.set(0, 0, 0);
-      tool.hit.scale.set(Math.max(.18, size.x) / .78, Math.max(.12, size.y) / .45, Math.max(.18, size.z) / .9);
-      tool.home.copy(tool.root.position);
-      tool.body = this.physics.addProp(tool.root, size.multiplyScalar(.5).max(new THREE.Vector3(.025, .025, .025)), tool.id === "hammer" ? 2.3 : .9,
-        isMeleeTool(tool.id) ? hammerColliderParts(art) : undefined, tool.id === "bat" ? "wood" : "metal");
-      tool.root.traverse(child => { child.userData.weapon = tool.id; });
-    });
+  private addToolBody(tool: DeskTool) {
+    if (tool.body) return;
+    tool.root.position.copy(this.deskToolPosition(tool.id));
+    const art = tool.root.children.find(child => child !== tool.hit)!;
+    art.updateWorldMatrix(true, true);
+    const bounds = new THREE.Box3().setFromObject(art), size = bounds.getSize(new THREE.Vector3());
+    const center = tool.root.worldToLocal(bounds.getCenter(new THREE.Vector3()));
+    // Give the display a centred rigid body while keeping its feet exactly
+    // on the tabletop. The pickup proxy follows the same physical transform.
+    art.position.sub(center); tool.root.position.add(center);
+    tool.height = size.y;
+    tool.hit.position.set(0, 0, 0);
+    tool.hit.scale.set(Math.max(.18, size.x) / .78, Math.max(.12, size.y) / .45, Math.max(.18, size.z) / .9);
+    tool.home.copy(tool.root.position);
+    tool.body = this.physics.addProp(tool.root, size.multiplyScalar(.5).max(new THREE.Vector3(.025, .025, .025)), tool.id === "hammer" ? 2.3 : .9,
+      isMeleeTool(tool.id) ? hammerColliderParts(art) : undefined, tool.id === "bat" ? "wood" : "metal");
+    tool.root.traverse(child => { child.userData.weapon = tool.id; });
   }
 
   private resetToolPositions(untouchedOnly = false) {
@@ -396,32 +408,35 @@ export class BreakoutEngine {
     });
   }
 
+  private queueDrop(body: Body, home: THREE.Vector3, delay = .08) {
+    const inRoom = (this.phase === "ready" || this.phase === "office") && !this.autoDemolition;
+    this.physics.setPropEnabled(body, inRoom && this.reducedMotion);
+    if (!inRoom) return;
+    if (this.reducedMotion) this.physics.moveProp(body, home);
+    else this.pendingDrops.set(body, { home, at: this.time + delay });
+  }
+
   private beginToolDrop() {
-    this.toolDropStart = this.reducedMotion ? -1 : this.time + .28;
-    this.toolDropIndex = 0;
-    for (const tool of this.tools) tool.pickedUp = isHiddenTool(tool.id);
+    this.pendingDrops.clear();
     this.latteTool.root.traverse(part => { part.userData.weapon = "latte"; });
-    this.computerDropPending = !this.reducedMotion && !!this.computer;
-    if (this.reducedMotion) return;
-    if (this.computer) this.physics.setPropEnabled(this.computer.body, false);
-    for (const tool of this.tools) if (tool.body) this.physics.setPropEnabled(tool.body, false);
+    if (this.computer) this.queueDrop(this.computer.body, this.computer.home, .20);
+    if (this.cityProp) this.queueDrop(this.cityProp.body, this.cityProp.home, .11);
+    this.tools.forEach((tool, index) => {
+      tool.pickedUp = isHiddenTool(tool.id);
+      if (!tool.body || tool.pickedUp) tool.root.visible = false;
+      else this.queueDrop(tool.body, tool.home, .14 + index * .09);
+    });
   }
 
   private updateToolDrop() {
-    if (this.toolDropStart < 0) return;
-    if (this.computerDropPending && this.computer && this.time >= this.toolDropStart) {
-      this.computerDropPending = false;
-      this.physics.setPropEnabled(this.computer.body, true);
-      this.physics.moveProp(this.computer.body, this.computer.home.clone().add(new THREE.Vector3(0, .55, 0)));
+    if (!this.pendingDrops.size) return;
+    if (this.phase !== "office" || this.autoDemolition) { this.pendingDrops.clear(); return; }
+    for (const [body, drop] of this.pendingDrops) {
+      if (this.time < drop.at) continue;
+      this.pendingDrops.delete(body);
+      this.physics.setPropEnabled(body, true);
+      this.physics.moveProp(body, drop.home.clone().add(new THREE.Vector3(0, .40, 0)));
     }
-    while (this.toolDropIndex < this.tools.length && this.time >= this.toolDropStart + (this.toolDropIndex + 1) * .12) {
-      const tool = this.tools[this.toolDropIndex++];
-      if (!isHiddenTool(tool.id) && tool.body && !tool.pickedUp) {
-        this.physics.setPropEnabled(tool.body, true);
-        this.physics.moveProp(tool.body, tool.home.clone().add(new THREE.Vector3(0, .55, 0)));
-      }
-    }
-    if (this.toolDropIndex === this.tools.length) this.toolDropStart = -1;
   }
 
   private async loadPistol() {
@@ -472,7 +487,7 @@ export class BreakoutEngine {
     const model = await new GLTFLoader().loadAsync("/desktop-flow/stack-toy/computer.glb");
     if (this.disposed) { this.disposeObject(model.scene); return; }
     this.computer = new OfficeMonitor(model.scene, this.environment.computerMount, this.environment.office.layout, this.physics, this.resources,
-      (cue, position) => this.impactAudio.rat(cue, position));
+      (cue, position) => this.impactAudio.rat(cue, position), this.compact);
   }
 
   private compileScene = (scene: THREE.Object3D, camera: THREE.Camera, target?: THREE.Scene) => {
@@ -503,39 +518,101 @@ export class BreakoutEngine {
     }
   }
 
+  private requestMeadow() {
+    if (this.meadowRequested) return;
+    this.meadowRequested = true;
+    const prepare = () => { if (!this.disposed) void this.environment.landscape.ready; };
+    if (typeof window.requestIdleCallback === "function") window.requestIdleCallback(prepare, { timeout: 650 });
+    else window.setTimeout(prepare, 64);
+  }
+
+  private async streamDeskItems() {
+    if (this.disposed || this.deskLoading || this.phase !== "office") return;
+    this.deskLoading = true;
+    const loadTool = async (id: "hammer" | "pistol", loading: Promise<void>) => {
+      await loading;
+      if (this.disposed) return;
+      const tool = this.tools.find(item => item.id === id)!;
+      this.addToolBody(tool);
+      this.queueDrop(tool.body!, tool.home);
+      this.emit();
+    };
+    await Promise.all([
+      loadTool("hammer", this.loadHammer()),
+      loadTool("pistol", this.loadPistol()),
+      this.loadComputer().then(() => {
+        if (this.disposed || !this.computer) return;
+        this.queueDrop(this.computer.body, this.computer.home);
+        if (this.phase === "office" && !this.autoDemolition && !this.paused && !document.hidden) this.computer.play();
+      }).catch(error => console.warn("Could not load the office monitor", error)),
+      this.deskModel.ready.then(loaded => {
+        if (!loaded || this.disposed) return;
+        const root = this.deskModel.root;
+        this.cityProp = { body: this.physics.addProp(root, this.deskModel.half, .95), home: root.position.clone() };
+        this.queueDrop(this.cityProp.body, this.cityProp.home);
+      }),
+    ]);
+  }
+
+  private async openDirectEntry() {
+    this.deskModel.root.visible = false;
+    const bat = this.tools.find(tool => tool.id === "bat")!;
+    this.addToolBody(bat);
+    this.beginToolDrop();
+    if (this.board && this.callbacks.entry().view !== "office") {
+      await this.environment.landscape.ready;
+      if (this.disposed) return;
+    }
+    const entry = this.callbacks.entry();
+    if (this.board && entry.view !== "office") {
+      this.restoreBoardLocation(entry);
+    } else {
+      this.environment.landscape.update(0, false);
+      this.starGroup.visible = false;
+      if (this.board) this.board.root.visible = false;
+      this.camera.rotation.set(this.pitch, this.yaw, 0);
+      this.lighting.update(this.camera.position.z, this.physics.broken, true);
+    }
+    this.renderer.autoClear = true;
+    this.renderer.render(this.scene, this.camera);
+    this.renderer.domElement.dataset.firstFrame = "true";
+    if (this.phase === "ready") this.start();
+    this.callbacks.ready();
+    // Yield the room frame to the browser before fetching and assembling the desk models.
+    this.scheduleDeskItems();
+  }
+
+  private scheduleDeskItems() {
+    if (this.deskLoading || this.phase !== "office") return;
+    requestAnimationFrame(() => { void this.streamDeskItems().catch(error => console.warn("Could not finish loading the desk", error)); });
+  }
+
   private async prepare() {
     try {
+      await Promise.all([this.lighting.ready, this.reflectionsReady]);
+      if (this.disposed) return;
       const initialView = this.callbacks.entry().view;
       const city = matrixCityView();
       if (initialView === "office" && !this.reducedMotion && matrixOfficeWaiting() && city) {
         this.entryPaint = new MatrixOfficePaint(this.renderer, this.deskModel.root.position, city);
       }
-      const landscapeArt = this.environment.landscape.ready.catch(error => console.warn("Could not load a meadow texture", error));
+      if (!this.entryPaint) {
+        await this.openDirectEntry();
+        return;
+      }
+      this.deskLoading = true;
       const roomAssets = Promise.all([
         this.deskModel.ready, this.loadComputer().catch(error => console.warn("Could not load the office monitor", error)),
-        this.loadPistol(), this.loadHammer(),
-        initialView === "jobs" && landscapeArt,
-        this.entryPaint && this.environment.office.ready,
-        this.entryPaint && this.compileScene(this.entryPaint.scene, this.entryPaint.camera),
+        this.loadPistol(), this.loadHammer(), this.environment.office.ready,
+        this.compileScene(this.entryPaint.scene, this.entryPaint.camera),
       ]);
-      if (initialView === "office" && !this.entryPaint) {
-        // Paint the room at its entry pose while the desk objects load and before their drop animation.
-        this.environment.landscape.update(0, false);
-        this.starGroup.visible = false;
-        this.camera.rotation.set(this.pitch, this.yaw, 0);
-        this.lighting.update(this.camera.position.z, this.physics.broken, true);
-        for (const tool of this.tools) tool.root.visible = false;
-        this.renderer.render(this.scene, this.camera);
-        this.renderer.domElement.dataset.firstFrame = "true";
-        for (const tool of this.tools) tool.root.visible = true;
-      }
       // Warm the small sound bank alongside the models. A first-tap auto
       // demolition should not have to wait for an audio download.
       if (initialView === "office" && !this.paused && !document.hidden) this.impactAudio.prepare();
       await roomAssets;
       if (this.disposed) return;
       if (this.deskModel.root.visible) this.physics.addProp(this.deskModel.root, this.deskModel.half, .95);
-      this.addToolPhysics();
+      this.tools.forEach(tool => this.addToolBody(tool));
       const entry = this.callbacks.entry();
       if (this.board && entry.view !== "office") {
         this.restoreBoardLocation(entry);
@@ -579,7 +656,7 @@ export class BreakoutEngine {
         try { renderer.render(scene, camera); }
         finally { renderer.setScissor(originalScissor); renderer.setScissorTest(originalScissorTest); }
       };
-      this.landscapeWarmupPending = true;
+      this.landscapeWarmupPending = !this.compact;
       if (!this.disposed) {
         // Upload fracture buffers before the first interaction.
         this.renderer.autoClear = true;
@@ -637,6 +714,41 @@ export class BreakoutEngine {
     });
   }
 
+  private sizeDrawingBuffer(width: number, height: number) {
+    if (!width || !height) return;
+    this.lastIdlePaint = -Infinity;
+    this.usingRoomResolution = this.compact && this.phase !== "landscape";
+    let maxRatio = this.compact ? 1.5 : 1.75;
+    let pixelBudget = this.compact ? 1_400_000 : 3_000_000;
+    if (this.usingRoomResolution) {
+      maxRatio = this.lowRoomResolution ? .85 : 1.25;
+      pixelBudget = this.lowRoomResolution ? 550_000 : 850_000;
+    }
+    const ratio = Math.min(devicePixelRatio, maxRatio, Math.sqrt(pixelBudget / (width * height)));
+    this.renderer.setDrawingBufferSize(width, height, ratio);
+  }
+
+  private updateRoomResolution(dt: number) {
+    if (!this.compact) return;
+    if (this.usingRoomResolution !== (this.phase !== "landscape")) {
+      this.roomSampleFrames = this.roomSampleSeconds = 0;
+      this.sizeDrawingBuffer(this.host.clientWidth, this.host.clientHeight);
+    }
+    if (this.phase !== "office" || this.entryPaint) return;
+    this.roomSampleFrames++;
+    this.roomSampleSeconds += Math.min(dt, .1);
+    if (this.roomSampleSeconds < (this.lowRoomResolution ? 8 : 1.5)) return;
+    const frameTime = this.roomSampleSeconds / this.roomSampleFrames;
+    this.roomSampleFrames = this.roomSampleSeconds = 0;
+    // A steady 30 Hz display keeps its detail. Reduce only after sustained
+    // missed frames, and require several smooth seconds before increasing it.
+    const lower = this.lowRoomResolution ? frameTime >= .019 : frameTime > .041;
+    if (lower !== this.lowRoomResolution) {
+      this.lowRoomResolution = lower;
+      this.sizeDrawingBuffer(this.host.clientWidth, this.host.clientHeight);
+    }
+  }
+
   private resize = () => {
     this.finishCorpseDrag(false); this.pigeon.resetContacts();
     const { clientWidth: width, clientHeight: height } = this.host;
@@ -650,11 +762,8 @@ export class BreakoutEngine {
       if (this.phase === "ready" || (this.phase === "office" && !this.weapon && !this.physics.broken)) this.player.set(0, 2.85, compact ? 4 : 2.6);
       if (!this.physics.broken) this.resetToolPositions(true);
     }
-    // A high-DPI tablet can otherwise render three times the pixels of a phone.
-    // Keep phone detail while bounding the cost of lit, shadowed larger screens.
-    const ratio = Math.min(devicePixelRatio, compact ? 1.5 : 1.75, Math.sqrt((compact ? 1_400_000 : 3_000_000) / (width * height)));
-    if (this.renderer.getPixelRatio() !== ratio) this.renderer.setPixelRatio(ratio);
-    this.camera.aspect = width / height; this.camera.updateProjectionMatrix(); this.renderer.setSize(width, height, false);
+    this.sizeDrawingBuffer(width, height);
+    this.camera.aspect = width / height; this.camera.updateProjectionMatrix();
     if (this.board) {
       const bottomInset = this.drawerMode ? parseFloat(getComputedStyle(this.host).scrollPaddingBottom) || 0 : 0;
       this.board.resize(width, height, 60, touch, bottomInset);
@@ -1150,9 +1259,11 @@ export class BreakoutEngine {
     if (id === "latte" && this.latte.spent) return;
     if (id === "pizza" && (!this.pizza?.available || this.pizza.spent)) return;
     if (id === "star" && !this.starAvailable) return;
+    const selected = this.tools.find(tool => tool.id === id);
+    if (!selected?.body) return;
+    this.pendingDrops.delete(selected.body);
     this.finishOfficeGrab();
     if (this.weapon) this.dropTool();
-    const selected = this.tools.find(tool => tool.id === id);
     this.impactAudio.action(id === "latte" || id === "phone" || isHiddenTool(id) ? "pickup" : "equip", selected?.root.position);
     if (selected) { selected.pickedUp = true; this.returningTools.delete(selected); }
     const art = selected?.root.children.find(child => child !== selected.hit);
@@ -1161,16 +1272,16 @@ export class BreakoutEngine {
     else if (art) this.toolModels.get(id)?.scale.copy(art.scale);
     this.weapon = id; this.hammer.setActive(isMeleeTool(id)); this.shooting = false; this.lastShot = -10; this.held.clear(); this.held.add(this.toolModels.get(id)!); this.held.visible = !isMeleeTool(id);
     if (this.pickup.active) { this.held.visible = false; this.hammer.root.visible = false; }
-    this.tools.forEach((tool, index) => {
-      if (this.returningTools.has(tool) || (tool === this.latteTool && this.latteEffects.cupFlying)) return;
+    this.tools.forEach(tool => {
+      if (!tool.body || this.returningTools.has(tool) || (tool === this.latteTool && this.latteEffects.cupFlying)) return;
       if (tool.id === "pizza" && (!this.pizza?.available || this.pizza.spent)) return;
       if (tool.id === "star" && !this.starAvailable) return;
-      const waitingToDrop = !tool.pickedUp && this.toolDropStart >= 0 && index >= this.toolDropIndex;
+      const waitingToDrop = this.pendingDrops.has(tool.body);
       const visible = tool.id !== id && !waitingToDrop;
-      if (tool.body) this.physics.setPropEnabled(tool.body, visible);
-      else tool.root.visible = visible;
+      this.physics.setPropEnabled(tool.body, visible);
     });
     this.gunRetraction = 0; this.equipStart = this.time; this.emit();
+    this.requestMeadow();
     this.host.style.setProperty("--aim-x", `${(this.pointer.x + 1) * 50}%`);
     this.host.style.setProperty("--aim-y", `${(1 - this.pointer.y) * 50}%`);
     if (!this.compact) this.renderer.domElement.focus({ preventScroll: true });
@@ -1358,6 +1469,7 @@ export class BreakoutEngine {
     this.impactAudio.prepare(true);
     this.pauseOfficeMedia(true);
     this.autoDemolition = { start: this.time, step: 0 };
+    this.requestMeadow();
     this.pickup.cancel(); this.stopFiring(); this.hammer.reset(); this.hammer.setActive(false); this.held.visible = false;
     this.keys.clear(); this.movement.set(0, 0);
   };
@@ -1619,6 +1731,7 @@ export class BreakoutEngine {
     this.phase = "office"; this.active = true; this.paused = false; this.hammer.setActive(false); this.recoil = 0; this.lastShot = -10; this.hammer.reset(); this.keys.clear(); this.shooting = false; this.movement.set(0, 0); this.escapePath = null; this.look(0, 0); this.emit();
     this.landscapeArrival = -1;
     this.beginToolDrop();
+    this.scheduleDeskItems();
     this.resumeSceneMedia();
     if (!this.compact) this.renderer.domElement.focus({ preventScroll: true });
   };
@@ -1666,7 +1779,10 @@ export class BreakoutEngine {
     else if (this.phase === "landscape") prompt = this.board ? "View the opportunities noticeboard" : "Choose a star. Find your next role.";
     this.updateCursor();
     const boardStage = this.phase === "escaping" && this.escapeToBoard ? "approaching" : this.boardOpen ? (this.viewTravel ? "approaching" : "reading") : this.board && this.viewTravel ? "leaving" : "field";
-    const state: BreakoutState = { phase: this.phase, weapon: this.weapon, drawerMode: this.drawerMode, latteSpent: this.latte.spent, pizzaAvailable: this.pizza?.available === true && !this.pizza.spent, starAvailable: this.starAvailable,
+    const state: BreakoutState = { phase: this.phase, weapon: this.weapon, drawerMode: this.drawerMode,
+      availableTools: this.tools.filter(tool => tool.body && (tool.id !== "latte" || !this.latte.spent)
+        && (tool.id !== "pizza" || (this.pizza?.available && !this.pizza.spent))
+        && (tool.id !== "star" || this.starAvailable)).map(tool => tool.id),
       destroyed: Math.min(100, Math.round(this.physics.broken / BREAKOUT_TARGET * 100)), prompt, locked: document.pointerLockElement === this.renderer.domElement, boardStage };
     const json = JSON.stringify(state); if (json !== this.lastState) { this.lastState = json; this.callbacks.update(state); }
     this.host.dataset.phase = this.phase; this.host.dataset.destroyed = String(this.physics.broken);
@@ -1789,6 +1905,7 @@ export class BreakoutEngine {
     if (document.hidden) { this.lastTime = 0; return; }
     const rawDt = this.lastTime ? (now - this.lastTime) / 1000 : 1 / 60, dt = Math.min(rawDt, 0.05); this.lastTime = now;
     if (this.paused || !this.active) return;
+    this.updateRoomResolution(rawDt);
     this.renderer.info.reset();
     if (this.entryPaint && matrixOfficeWaiting()) {
       // The first submitted city frame can still be pending in the driver.
@@ -1984,6 +2101,20 @@ export class BreakoutEngine {
     // The star and bird keep moving even when the mouse is still.
     if (this.phase === "landscape") this.updateCursor();
     if (++this.framesSinceHud >= 6) { this.framesSinceHud = 0; this.emit(); }
+    const settledRoom = this.compact && this.phase === "office" && !exteriorVisible && !this.entryPaint
+      && !this.weapon && !this.autoDemolition && !this.dragging && !this.officeGrab && !this.keys.size
+      && !this.pendingDrops.size && !this.returningTools.size && !propsMoving && !this.physics.broken
+      && !this.computer?.broken && !this.effects.length && !this.phoneMemes.mesh.count && !this.latteEffects.cupFlying;
+    if (settledRoom) {
+      const reelFrame = this.computer?.reelFrame ?? -1;
+      // Always present a new reel frame. The small speaker rings and printer
+      // feed need at most 30 Hz between frames; late static textures get 5 Hz.
+      const refreshAfter = this.equipment.ambientMotion ? 1000 / 30 - 1 : 200;
+      if (reelFrame === this.lastReelFrame && this.lastIdleView.equals(this.camera.matrixWorld) && now - this.lastIdlePaint < refreshAfter) return;
+      this.lastIdleView.copy(this.camera.matrixWorld);
+      this.lastReelFrame = reelFrame;
+      this.lastIdlePaint = now;
+    } else this.lastIdlePaint = -Infinity;
     this.renderer.autoClear = true;
     if (this.entryPaint) {
       this.entryPaint.draw(this.renderer, this.scene, this.deskModel.entryCamera(pullback, this.camera), 0, this.deskModel);

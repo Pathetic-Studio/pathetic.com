@@ -332,8 +332,14 @@ export function loadOfficeProps(scene: THREE.Scene, physics: OfficeDestruction, 
   return { ready, layout, updateDecorations, phone: { ...phone, held: heldPhone } };
 }
 
-function officeTexture(filename: string, manager: THREE.LoadingManager) {
+function officeTexture(filename: string, manager: THREE.LoadingManager, base = "#e8e5d8") {
   const texture = typeof document === "undefined" ? new THREE.Texture() : new THREE.TextureLoader(manager).load("/images/jobs-breakout/" + filename);
+  if (typeof document !== "undefined") {
+    const paper = document.createElement("canvas"); paper.width = paper.height = 1;
+    const context = paper.getContext("2d")!;
+    context.fillStyle = base; context.fillRect(0, 0, 1, 1);
+    texture.image = paper; texture.needsUpdate = true;
+  }
   texture.colorSpace = THREE.SRGBColorSpace; texture.anisotropy = 4; return texture;
 }
 
@@ -341,7 +347,7 @@ function officeTexture(filename: string, manager: THREE.LoadingManager) {
 function addCrackedIPhone(root: THREE.Group, resources: Resource[], images: THREE.LoadingManager) {
   const frame = new THREE.MeshStandardMaterial({ color: 0x26272b, metalness: .64, roughness: .31 });
   const glass = new THREE.MeshStandardMaterial({ color: 0x111318, metalness: .19, roughness: .21 });
-  const screen = officeTexture("network-cracked-screen.webp", images);
+  const screen = officeTexture("network-cracked-screen.webp", images, "#24242b");
   const display = new THREE.MeshBasicMaterial({ map: screen, toneMapped: false });
   resources.push(frame, glass, screen, display);
   const outline = (width: number, height: number, radius: number) => {

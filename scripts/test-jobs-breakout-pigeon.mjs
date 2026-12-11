@@ -42,6 +42,9 @@ try {
   const cues = [];
   const bird = new PigeonFlyby(scene, renderer, resources, (x, z) => { terrainQueries++; return terrainHeight(x, z); },
     undefined, cue => cues.push(cue));
+  bird.update(0, 0, camera, false, false);
+  assert.equal(bird.loadStarted, false, 'An unopened office must not request the outdoor pigeon');
+  bird.update(0, 0, camera, true, false);
   for (let wait = 0; wait < 20 && !bird.snapshot().loaded; wait++) await new Promise(resolve => setImmediate(resolve));
   assert(bird.snapshot().loaded, bird.snapshot().error ?? 'Pigeon should load asynchronously');
   assert(bird.snapshot().deadPose, 'The authored Dead pose must be available');
@@ -361,6 +364,13 @@ try {
     now += bird.duration * .5; frame();
     const pose = bird.snapshot(), box = pose.pickScreen;
     assert(box && bird.crossingBoard && box.right - box.left < width / 2);
+    if (width < 800) {
+      const before = bird.root.position.clone().project(camera);
+      camera.position.y -= 1.4; camera.updateMatrixWorld(true);
+      bird.update(now, 0, camera, true, false, depth);
+      assert(before.distanceTo(bird.root.position.clone().project(camera)) < 1e-6,
+        'Scrolling a portrait board must leave the live pigeon in the same screen position');
+    }
     const ray = screenRay((box.left + box.right) / 2, (box.top + box.bottom) / 2);
     ray.far = (-20.25 + .22 - camera.position.z) / ray.ray.direction.z;
     assert(bird.hitTest(ray), 'The visible flyby must be clickable in front of the cork');

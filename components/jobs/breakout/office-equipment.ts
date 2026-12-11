@@ -466,9 +466,12 @@ export class OfficeEquipment {
     resources.push(this.material);
     const plastic = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .48 });
     if (typeof document !== "undefined") {
-      const markings = new THREE.TextureLoader().load("/images/jobs-breakout/copier-markings.webp");
+      const markings = new THREE.TextureLoader().load("/images/jobs-breakout/copier-markings.webp", texture => {
+        plastic.map = texture;
+        plastic.needsUpdate = true;
+      });
       markings.colorSpace = THREE.SRGBColorSpace; markings.anisotropy = 4;
-      plastic.map = markings; resources.push(markings);
+      resources.push(markings);
     }
     resources.push(plastic);
     this.printer = this.install("Office copier", copier(), [1.09, 0, -1.04], .095, true, undefined, plastic);
@@ -597,6 +600,10 @@ export class OfficeEquipment {
       }
     }
   }
+  get ambientMotion() {
+    return this.waves.visible || (!this.printer.broken && this.printRun.isFeeding);
+  }
+
   isRadio(object: THREE.Object3D) {
     return !this.stereo.broken && object === this.stereo.mesh;
   }

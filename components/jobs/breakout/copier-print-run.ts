@@ -24,6 +24,7 @@ export class CopierPrintRun {
   private feeding = false;
   private nextArt = 0;
   get printedCount() { return this.count; }
+  get isFeeding() { return this.feeding; }
 
   constructor(private copier: THREE.Mesh, private center: THREE.Vector3, private scene: THREE.Scene,
     private physics: OfficeDestruction, resources: Resource[]) {

@@ -212,13 +212,41 @@ export function createLandscape(scene: THREE.Scene, resources: Resource[], compa
   const root = new THREE.Group();
   root.name = "Landscape";
   scene.add(root);
+  const influence = createVegetationInfluence(terrainHeight);
+  let meadow: ReturnType<typeof buildMeadow> | undefined;
+  function prepare() {
+    if (!meadow) {
+      meadow = buildMeadow(root, resources, compact, influence);
+      meadow.update(0, false);
+    }
+    return meadow;
+  }
+  return {
+    root,
+    get ready() { return prepare().ready; },
+    resetInfluence: influence.reset,
+    influenceSnapshot: influence.snapshot,
+    update(...args: Parameters<ReturnType<typeof buildMeadow>["update"]>) {
+      if (args[1] !== false) prepare();
+      meadow?.update(...args);
+    },
+  };
+}
+
+function buildMeadow(root: THREE.Group, resources: Resource[], compact: boolean, influence: ReturnType<typeof createVegetationInfluence>) {
   const track = <T extends Resource>(resource: T) => { resources.push(resource); return resource; };
   const time = { value: 0 };
   let disposed = false;
   track({ dispose() { disposed = true; } });
-  const turf = { value: null as THREE.Texture | null };
-  const turfNormal = { value: null as THREE.Texture | null };
-  const leafBed = { value: null as THREE.Texture | null };
+  const initialTexel = (r: number, g: number, b: number, color: boolean) => {
+    const texture = track(new THREE.DataTexture(new Uint8Array([r, g, b, 255]), 1, 1));
+    texture.colorSpace = color ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+    texture.needsUpdate = true;
+    return { value: texture as THREE.Texture };
+  };
+  const turf = initialTexel(100, 130, 57, true);
+  const turfNormal = initialTexel(128, 128, 255, false);
+  const leafBed = initialTexel(118, 118, 118, true);
   const loadTurf = (path: string, uniform: typeof turf, color: boolean) => new THREE.TextureLoader().loadAsync(path).then(texture => {
     if (disposed) { texture.dispose(); return; }
     texture.colorSpace = color ? THREE.SRGBColorSpace : THREE.NoColorSpace;
@@ -275,14 +303,10 @@ export function createLandscape(scene: THREE.Scene, resources: Resource[], compa
   const ground = new THREE.Mesh(geometry, material); ground.castShadow = ground.receiveShadow = true; ground.name = "Rolling mountain terrain"; root.add(ground);
 
   const sky = createSky(root, resources, compact);
-  const influence = createVegetationInfluence(terrainHeight);
   const grass = createMeadowGrass(root, resources, compact, terrain.heightAt, influence.uniforms);
   const flowers = createMeadowFlowers(root, resources, compact, terrain.heightAt, influence.uniforms);
   return {
-    root,
-    ready: Promise.all([sky.ready, turfReady]),
-    resetInfluence: influence.reset,
-    influenceSnapshot: influence.snapshot,
+    ready: Promise.all([sky.ready, turfReady]).catch(error => { if (!disposed) console.warn("Could not load a meadow texture", error); }),
     update(t: number, visible = true, pointer: THREE.Ray | null = null, dt = 1 / 60, pointerRevision = 0, previousPointerRay: THREE.Ray | null = null, distantView = false) {
       time.value = t;
       ground.visible = visible;

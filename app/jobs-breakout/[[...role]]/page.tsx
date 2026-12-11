@@ -25,18 +25,18 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
   };
 }
 
-async function loadJobs() {
-  if (!process.env.NEXT_PUBLIC_SANITY_PROJECT_ID || !process.env.NEXT_PUBLIC_SANITY_DATASET) return BREAKOUT_JOBS;
+async function loadPostingColors() {
+  if (!process.env.NEXT_PUBLIC_SANITY_PROJECT_ID || !process.env.NEXT_PUBLIC_SANITY_DATASET) return [];
   try {
     const { client } = await import("@/sanity/lib/client");
     const { NOTICEBOARD_COLORS_QUERY } = await import("@/sanity/queries/jobs-page");
     const colors = await client.fetch<NoticeboardColors | null>(NOTICEBOARD_COLORS_QUERY, {}, {
       token: process.env.SANITY_API_READ_TOKEN, stega: false, next: { revalidate: 60 }, signal: AbortSignal.timeout(2000),
     });
-    return jobsWithNoticeboardColors(colors);
+    return jobsWithNoticeboardColors(colors).map(({ key, panelColor, textColor }) => ({ key, panelColor, textColor }));
   } catch {
     // The local office and every role link can also be opened offline.
-    return BREAKOUT_JOBS;
+    return [];
   }
 }
 
@@ -51,8 +51,11 @@ export default async function JobsBreakoutPreview({ params, searchParams }: Page
     return (Array.isArray(value) ? value[0] : value) ?? null;
   };
   const stars = !job && get("view") === "stars";
-  const jobs = stars ? BREAKOUT_JOBS : await loadJobs();
+  const jobs = BREAKOUT_JOBS;
   const initialLocation = readBoardLocation({ get }, jobs.map(postingType).filter(Boolean), job?.slug);
-  return <JobsBreakout jobs={jobs} radioSource={radioSource} initialLocation={initialLocation}
-    presentation={stars ? "stars" : "noticeboard"} />;
+  return <>
+    <link rel="preload" href="/images/jobs-breakout/office-reflections.hdr" as="fetch" crossOrigin="anonymous" />
+    <JobsBreakout jobs={jobs} postingColors={stars ? undefined : loadPostingColors()} radioSource={radioSource} initialLocation={initialLocation}
+      presentation={stars ? "stars" : "noticeboard"} />
+  </>;
 }

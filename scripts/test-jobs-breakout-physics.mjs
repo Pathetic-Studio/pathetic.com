@@ -21,7 +21,7 @@ console.error = (...args) => failures.push(args.join(' '));
 const start = performance.now();
 try {
   await fs.symlink(path.join(root, 'node_modules'), path.join(temporary, 'node_modules'), 'dir');
-  for (const name of ['fracture-geometry', 'wall-fracture', 'office-finish', 'destruction', 'weapon-options', 'star-beam', 'office-props', 'stereo-waves', 'copier-print-run', 'printer-pizza', 'office-equipment', 'ceiling-nest', 'crt-housing', 'crt-contents', 'crt-core', 'workshop-tube', 'workshop-rat', 'workshop-electricity', 'workshop-light', 'workshop-chassis', 'workshop-circuit-board', 'workshop-terminal', 'monitor-workshop', 'office-monitor', '../office-visuals']) {
+  for (const name of ['fracture-geometry', 'wall-fracture', 'office-finish', 'destruction', 'weapon-options', 'star-beam', 'office-props', 'stereo-waves', 'copier-print-run', 'printer-pizza', 'office-equipment', 'ceiling-nest', 'crt-housing', 'crt-contents', 'crt-core', 'workshop-tube', 'workshop-rat-eyes', 'workshop-rat', 'workshop-electricity', 'workshop-light', 'workshop-chassis', 'workshop-circuit-board', 'workshop-terminal', 'monitor-workshop', 'office-monitor', '../office-visuals']) {
     const source = await fs.readFile(path.join(root, 'components/jobs/breakout', `${name}.ts`), 'utf8');
     const output = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2020 } }).outputText.replace(/from "\.\/([^"]+)"/g, 'from "./$1.mjs"');
     await fs.writeFile(path.join(temporary, `${path.basename(name)}.mjs`), output.replace('from "../office-visuals"', 'from "./office-visuals.mjs"'));
@@ -825,6 +825,12 @@ try {
     assert(interior.visible && operator.visible);
     const head = operator.getObjectByName('Rat head');
     assert(head.getObjectByName('Blue courier cap'), 'The cap follows the skull');
+    const lids = head.getObjectByName('Rat eyelids'), eyes = head.getObjectByName('Rat eyes');
+    const tail = operator.getObjectByName('Rat tail');
+    assert(eyes?.isMesh && !eyes.morphTargetInfluences && lids?.morphTargetInfluences.length, 'Only the eyelids move over the eyes');
+    const rootAtRest = tail.getVertexPosition(0, new THREE.Vector3());
+    const tipIndex = tail.geometry.getAttribute('position').count - 1;
+    const tipAtRest = tail.getVertexPosition(tipIndex, new THREE.Vector3());
     const desk = interior.getObjectByName('Steel work desk');
     const screen = interior.getObjectByName('Bowed phosphor display');
     const keyboard = interior.getObjectByName('Miniature keyboard');
@@ -861,7 +867,20 @@ try {
     const farLeft = follow(new THREE.Vector2(-1,1)), farRight = follow(new THREE.Vector2(1,-1));
     assert(farRight.yaw - farLeft.yaw < .75 && farRight.pitch - farLeft.pitch < .43,
       'Going to the viewport corners stays within the neck limits');
-    for (let i = 0; i < 660; i++) crt.update(1/60, observer, false);
+    let blinks = 0, shut = false, tipTravel = 0;
+    const vertex = new THREE.Vector3();
+    for (let i = 0; i < 660; i++) {
+      crt.update(1/60, observer, false);
+      const weights = lids.morphTargetInfluences;
+      const closure = weights.reduce((sum, weight, k) => sum + weight * (k + 1) / weights.length, 0);
+      if (closure > .99) shut = true;
+      if (shut && closure < .01) { blinks++; shut = false; }
+      assert(tail.getVertexPosition(0, vertex).distanceTo(rootAtRest) < 1e-5, 'The tail stays attached while its tip moves');
+      tipTravel = Math.max(tipTravel, tail.getVertexPosition(tipIndex, vertex).distanceTo(tipAtRest));
+    }
+    assert(blinks >= 2 && tipTravel > 10, 'The revealed rat completes natural blinks and moves the free end of its tail');
+    crt.update(1/60, observer, true);
+    assert.equal(tail.morphTargetInfluences[0], 0, 'Reduced motion rests the tail');
     assert(operator.visible && !zap.visible && operator.scale.equals(new THREE.Vector3(1,1,1)), 'A quiet revealed rat stays indefinitely at physical size');
     assert.deepEqual(ratSounds.map(event => event.cue), ['reveal']);
     if (yaw === 0) {
@@ -931,6 +950,8 @@ try {
     assert.equal(physics.broken,1,'Breaking the miniature contents does not count as another office prop');
     assert.equal(physics.broken, 1, 'Opening and then breaking the case counts as one monitor');
     physics.reset(); equipment.reset(); crt.reset();
+    assert(lids.morphTargetInfluences.every(w => w === 0) && tail.morphTargetInfluences[0] === 0,
+      'Reset restores open eyes and a resting tail for the next visit');
     assert.equal(crt.body.shapes.length, allShapes); assert(glass.object.parent);
   }
   for (const z of [2.6, 4]) {

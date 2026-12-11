@@ -20,9 +20,13 @@ export function buildEnvironment(scene: THREE.Scene, physics: OfficeDestruction,
   white.shadowSide = THREE.FrontSide;
   applyOfficeFinish(white, "ceiling");
   const textureLoader = new THREE.TextureLoader();
-  const carpet = track(textureLoader.load("/desktop-flow/stack-toy/carpet-floor.avif"));
+  const carpetMat = track(new THREE.MeshStandardMaterial({ color: 0x909083, roughness: 1 }));
+  const carpet = track(textureLoader.load("/desktop-flow/stack-toy/carpet-floor.avif", texture => {
+    carpetMat.map = texture;
+    carpetMat.color.setHex(0xffffff);
+    carpetMat.needsUpdate = true;
+  }));
   carpet.colorSpace = THREE.SRGBColorSpace; carpet.wrapS = carpet.wrapT = THREE.RepeatWrapping; carpet.repeat.set(3.2, 3.2); carpet.anisotropy = 4;
-  const carpetMat = track(new THREE.MeshStandardMaterial({ map: carpet, color: 0xffffff, roughness: 1 }));
   carpetMat.onBeforeCompile = shader => {
     shader.fragmentShader = shader.fragmentShader.replace("#include <map_fragment>", `#include <map_fragment>
       float carpetValue=dot(diffuseColor.rgb,vec3(.2126,.7152,.0722));
@@ -55,6 +59,7 @@ export function buildEnvironment(scene: THREE.Scene, physics: OfficeDestruction,
   const brokenDiffuser = material(0xc9c9b7, .78);
   const fixtures: THREE.Object3D[] = new Array(OFFICE_LIGHT_PANELS.length);
   const plainTiles: THREE.Mesh[] = [];
+  const lampRails: { rail: THREE.Mesh; tile: THREE.Mesh }[] = [];
   const tileProxy = track(new THREE.MeshBasicMaterial({ visible: false }));
   // Every fluorescent panel replaces a ceiling tile. Its solid top remains the
   // roof enclosure; there is no opaque tile left underneath/behind its diffuser.
@@ -76,8 +81,8 @@ export function buildEnvironment(scene: THREE.Scene, physics: OfficeDestruction,
       tile.name = `Fluorescent ${x},${z}`; fixtures[fixtureIndex] = tile;
       // The shallow rim is flush with the lower grid face and travels with its
       // tile's fragments. Front fixtures retain the exterior roof-cap overhang.
-      for (const dz of [-1, 1]) box(width, .018, .035, lampFrame, 0, -.05, dz * (depth / 2 - .0175), tile);
-      for (const dx of [-1, 1]) box(.035, .018, depth - .07, lampFrame, dx * (width / 2 - .0175), -.05, 0, tile);
+      for (const dz of [-1, 1]) lampRails.push({ tile, rail: box(width, .018, .035, lampFrame, 0, -.05, dz * (depth / 2 - .0175), tile) });
+      for (const dx of [-1, 1]) lampRails.push({ tile, rail: box(.035, .018, depth - .07, lampFrame, dx * (width / 2 - .0175), -.05, 0, tile) });
     } else {
       tile = box(width, .1, depth, white, px, OFFICE_CEILING_HEIGHT, pz, ceiling);
       tile.name = `Ceiling ${x},${z}`;
@@ -97,7 +102,10 @@ export function buildEnvironment(scene: THREE.Scene, physics: OfficeDestruction,
   }
   const tiles = track(new THREE.InstancedMesh(boxGeometry, white, plainTiles.length));
   tiles.name = "Intact ceiling tiles"; tiles.castShadow = tiles.receiveShadow = true;
-  ceiling.add(tiles);
+  const rails = track(new THREE.InstancedMesh(boxGeometry, lampFrame, lampRails.length));
+  rails.name = "Intact fluorescent rims"; rails.castShadow = rails.receiveShadow = true;
+  const railMatrix = new THREE.Matrix4();
+  ceiling.add(tiles, rails);
   let lastCeilingRevision = -1;
   const updateCeiling = () => {
     if (physics.broken === lastCeilingRevision) return;
@@ -105,6 +113,18 @@ export function buildEnvironment(scene: THREE.Scene, physics: OfficeDestruction,
     let count = 0;
     for (const tile of plainTiles) if (tile.visible) tiles.setMatrixAt(count++, tile.matrix);
     tiles.count = count; tiles.instanceMatrix.needsUpdate = true;
+    let railCount = 0;
+    for (const { rail, tile } of lampRails) {
+      // A fractured tile reparents each original rail to its own falling shard.
+      const attached = rail.parent === tile;
+      rail.material = attached ? tileProxy : lampFrame;
+      rail.castShadow = !attached;
+      if (attached && tile.visible) {
+        rail.updateMatrix();
+        rails.setMatrixAt(railCount++, railMatrix.multiplyMatrices(tile.matrix, rail.matrix));
+      }
+    }
+    rails.count = railCount; rails.instanceMatrix.needsUpdate = true;
   };
   updateCeiling();
   const office = loadOfficeProps(scene, physics, resources, compact);

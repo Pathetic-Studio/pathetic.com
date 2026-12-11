@@ -29,7 +29,7 @@ export class OfficeMonitor {
   private core: CrtCore;
   private frontGlass?: { mesh: THREE.Mesh; parent: THREE.Object3D; shape: Box; offset: Vec3 };
 
-  constructor(model: THREE.Group, mount: THREE.Group, layout: { tableY: number; monitorZ: number }, physics: OfficeDestruction, resources: Resource[], ratSound?: RatSound) {
+  constructor(model: THREE.Group, mount: THREE.Group, layout: { tableY: number; monitorZ: number }, physics: OfficeDestruction, resources: Resource[], ratSound?: RatSound, compact = false) {
     const video = this.video;
     video.defaultMuted = video.muted = video.playsInline = video.loop = true;
     video.preload = "metadata";
@@ -41,7 +41,7 @@ export class OfficeMonitor {
     resources.push(this.texture, this.screen);
     video.addEventListener("loadeddata", this.showReel);
     video.addEventListener("error", this.showPoster);
-    video.src = "/media/work/sizzle-crt.mp4";
+    video.src = compact ? "/media/work/sizzle-crt-mobile.mp4" : "/media/work/sizzle-crt.mp4";
 
     model.rotation.y = -Math.PI / 2;
     const bounds = new THREE.Box3().setFromObject(model);
@@ -156,6 +156,11 @@ export class OfficeMonitor {
 
   private showReel = () => { this.screen.map = this.texture; this.screen.needsUpdate = true; };
   private showPoster = () => { this.screen.map = this.poster; this.screen.needsUpdate = true; };
+
+  get reelFrame() {
+    if (this.screen.map !== this.texture) return -1;
+    return typeof this.video.requestVideoFrameCallback === "function" ? this.texture.version : this.video.currentTime;
+  }
 
   play() {
     if (!this.broken && this.video.paused && !this.video.error) void this.video.play().catch(() => {});

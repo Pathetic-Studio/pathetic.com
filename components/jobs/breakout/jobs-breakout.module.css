@@ -26,6 +26,10 @@
 .viewport canvas { display: block; width: 100%; height: 100%; outline: none; touch-action: none; opacity: 0; transition: opacity 450ms ease; }
 .viewport[data-ready="true"] canvas { opacity: 1; }
 .viewport > canvas[data-first-frame] { opacity: 1; transition: none; }
+.officePoster, .officePoster img { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.officePoster img { object-fit: cover; }
+.viewport:has(> canvas[data-first-frame]) .officePoster,
+:global(html[data-matrix-office-passage]) .officePoster { visibility: hidden; }
 :global(html[data-matrix-office-passage="pullback"]) .viewport canvas,
 :global(html[data-matrix-office-passage="paint"]) .viewport canvas { opacity: 1; transition: none; }
 :global(html[data-matrix-office-passage]) .controls { opacity: 0; visibility: hidden; }

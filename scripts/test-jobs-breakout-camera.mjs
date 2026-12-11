@@ -24,6 +24,36 @@ const escape = compile(member('escape').initializer.body.statements.map(node => 
 const documentStub = { pointerLockElement: null };
 const run = (method, state, dt) => method.call(state, THREE, terrainHeight, starZ, arrivalZ, eyeHeight, documentStub, dt);
 const noop = () => {};
+
+// Exercise resolution changes without changing the camera or the CSS touch coordinates.
+{
+  const size = new Function('width', 'height', 'devicePixelRatio', member('sizeDrawingBuffer').body.getText(ast));
+  const sample = new Function('dt', member('updateRoomResolution').body.getText(ast));
+  const allocations = [];
+  const state = {
+    compact: true, phase: 'office', lowRoomResolution: false, usingRoomResolution: false,
+    roomSampleSeconds: 0, roomSampleFrames: 0, host: { clientWidth: 390, clientHeight: 750 },
+    renderer: { setDrawingBufferSize: (w, h, ratio) => allocations.push([w, h, ratio]) },
+    sizeDrawingBuffer(w, h) { size.call(this, w, h, 3); },
+  };
+  const frames = (count, hz) => { for (let i = 0; i < count; i++) sample.call(state, 1 / hz); };
+  frames(120, 30);
+  const room = allocations.at(-1)[2];
+  assert.equal(allocations.length, 1, 'A steady 30 Hz phone keeps the original resolution');
+  frames(60, 18);
+  assert(allocations.at(-1)[2] < room && allocations.length === 2, 'Sustained slow frames lower only the drawing resolution');
+  frames(12, 60);
+  assert.equal(allocations.length, 2, 'A short fast burst should not reallocate the canvas');
+  frames(1100, 60);
+  assert.deepEqual(allocations.at(-1), [390, 750, room], 'A sustained recovery restores detail with the same touch coordinates');
+  state.phase = 'landscape'; frames(1, 60);
+  assert(allocations.at(-1)[2] > room, 'The noticeboard returns to its original sharper resolution');
+  frames(180, 18);
+  assert.equal(allocations.length, 4, 'Room sampling cannot downsample the board');
+  state.phase = 'office'; frames(1, 60);
+  assert.deepEqual(allocations.at(-1), [390, 750, room], 'Resetting the room restores its own budget');
+}
+
 const makeState = (compact, reducedMotion) => ({
   compact, reducedMotion, camera: new THREE.PerspectiveCamera(62, 1.5, .06, 450),
   player: new THREE.Vector3(), parallax: new THREE.Vector2(), pointer: new THREE.Vector2(),
@@ -39,7 +69,7 @@ const makeState = (compact, reducedMotion) => ({
   environment: { landscape: { resetInfluence: noop }, ceiling: new THREE.Group() }, host: { dataset: {} },
   hammer: { setActive: noop, reset: noop }, pickup: { cancel: noop }, renderer: { domElement: { focus: noop } },
   pigeon: { isCorpseDragging: false, resetContacts: noop }, refreshJobLayout: noop, finishCorpseDrag: noop,
-  latte: { reset() {} }, latteEffects: { reset() {} }, returningTools: new Map(), finishOfficeGrab: noop, phoneMemes: { clear: noop }, finishStarDrag: noop, endLookDrag: noop, resetToolPositions: noop, syncEffects: noop, emit: noop, beginToolDrop: noop,
+  latte: { reset() {} }, latteEffects: { reset() {} }, returningTools: new Map(), finishOfficeGrab: noop, phoneMemes: { clear: noop }, finishStarDrag: noop, endLookDrag: noop, resetToolPositions: noop, syncEffects: noop, emit: noop, beginToolDrop: noop, scheduleDeskItems: noop,
   look() { this.pointer.set(0, 0); },
 });
 let maximumFirstStep = 0, maximumFirstTurn = 0;

@@ -36,6 +36,8 @@ export class PigeonFlyby {
   private duration = 7;
   private flightArc = .7;
   private nearBoard = false;
+  private loadStarted = false;
+  private boardCameraAtLaunch = new THREE.Vector3();
   private flights = 0;
   private error: string | null = null;
   private currentTime = 0;
@@ -86,7 +88,7 @@ export class PigeonFlyby {
   private deadContactParts: THREE.Vector3[][] = [];
   private starContactParts = new WeakMap<THREE.BufferGeometry, THREE.Vector3[][]>();
 
-  constructor(private scene: THREE.Scene, private renderer: THREE.WebGLRenderer, resources: Resource[], private groundHeight: (x: number, z: number) => number = () => 0,
+  constructor(private scene: THREE.Scene, private renderer: THREE.WebGLRenderer, private resources: Resource[], private groundHeight: (x: number, z: number) => number = () => 0,
     private compileScene: (scene: THREE.Scene, camera: THREE.Camera, target?: THREE.Scene) => Promise<unknown> = (scene, camera, target) => renderer.compileAsync(scene, camera, target),
     private sound?: (cue: "flyby" | "impact", position: THREE.Vector3) => void) {
     this.pointerQuery = renderer.domElement?.ownerDocument?.defaultView?.matchMedia?.("(pointer: coarse)") ?? null;
@@ -103,6 +105,12 @@ export class PigeonFlyby {
       fragmentShader: "varying vec2 vUv;varying float vOpacity;void main(){vec2 p=(vUv-.5)*2.;float r=length(p);float a=exp(-dot(p,p)*3.2)*(1.-smoothstep(.65,1.,r))*vOpacity;gl_FragColor=vec4(.035,.045,.025,a);}",
     });
     resources.push({ dispose: () => { this.bodyBatch?.dispose(); this.shadowBatch?.dispose(); this.shadowBatch?.geometry.dispose(); } }, this.shadowMaterial);
+  }
+
+  private load() {
+    if (this.loadStarted || this.disposed) return;
+    this.loadStarted = true;
+    const resources = this.resources;
     void new GLTFLoader().loadAsync("/models/jobs-breakout/pigeon.glb?v=dead-persistent-2").then(gltf => {
       const owned = new Set<Resource>();
       gltf.scene.traverse(object => {
@@ -283,6 +291,7 @@ export class PigeonFlyby {
     this.pickFrames.length = 0;
     this.flightStart = time; this.flights++;
     const close = boardDepth !== undefined;
+    this.boardCameraAtLaunch.copy(camera.position);
     this.duration = close ? 4.8 : 6.8 + Math.random() * 1.8;
     const distance = close ? boardDepth * .74 : 17 + Math.random() * 6;
     const side = this.flights % 2 ? 1 : -1;
@@ -644,6 +653,7 @@ export class PigeonFlyby {
       }
       this.syncCorpses(); return;
     }
+    this.load();
     if (!this.active || this.nearBoard !== (boardDepth !== undefined)) {
       if (!this.active) this.nextPass = time + (boardDepth !== undefined ? 4.5 : 6);
       else if (this.flightStart >= 0) this.scheduleNextPass(time);
@@ -671,6 +681,9 @@ export class PigeonFlyby {
     const progress = (time - this.flightStart) / this.duration;
     if (progress >= 1) { this.root.visible = false; this.flightStart = -1; this.pickFrames.length = 0; this.scheduleNextPass(time); return; }
     this.root.position.lerpVectors(this.from, this.to, progress).addScaledVector(this.up, Math.sin(progress * Math.PI) * this.flightArc);
+    if (this.nearBoard && (this.pointerQuery?.matches || this.renderer.domElement.clientWidth < 800)) {
+      this.root.position.add(camera.position).sub(this.boardCameraAtLaunch);
+    }
     this.direction.copy(this.to).sub(this.from).addScaledVector(this.up, Math.cos(progress * Math.PI) * Math.PI * this.flightArc);
     this.root.lookAt(this.target.copy(this.root.position).add(this.direction));
     this.root.rotateZ(Math.sin(progress * Math.PI * 2) * .09);

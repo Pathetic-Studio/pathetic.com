@@ -331,7 +331,7 @@ try {
     hammer: { setActive() {}, reset() {} }, keys: new Set(), movement: new THREE.Vector2(),
     radioSound: { currentTime: 12 }, pauseRadio() {}, resumeSceneMedia() { this.roomAudioEntries = (this.roomAudioEntries || 0) + 1; },
     impactAudio: { quiet() {} }, hideRadioStar() {}, stopFiring() {},
-    look() {}, emit() {}, beginToolDrop() {},
+    look() {}, emit() {}, beginToolDrop() {}, scheduleDeskItems() {},
   });
   instance.setJobFilter('Production'); instance.hoveredStar = instance.stars[1]; advance(instance, 1 / 60);
   assert.equal(instance.stars[1].hover, 1, 'Reduced-motion hover should apply immediately');

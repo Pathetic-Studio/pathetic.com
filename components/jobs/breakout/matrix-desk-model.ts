@@ -30,7 +30,13 @@ function miniatureAtlas() {
 export class MatrixDeskModel {
   readonly root = new THREE.Group();
   readonly half = plate.clone().multiplyScalar(.5);
-  readonly ready: Promise<void>;
+  private loading?: Promise<boolean>;
+  get ready() {
+    return this.loading ??= this.load(this.view).then(() => this.loaded).catch(() => {
+      this.root.visible = false;
+      return false;
+    });
+  }
   readonly camera = new THREE.PerspectiveCamera();
   private city = new THREE.Group();
   private start = new THREE.Vector3(0, 7, 66);
@@ -46,7 +52,7 @@ export class MatrixDeskModel {
   private loaded = false;
   private closed = false;
 
-  constructor(tableY: number, private resources: Resource[], view?: MatrixCityView) {
+  constructor(tableY: number, private resources: Resource[], private view?: MatrixCityView) {
     this.stage.matrixAutoUpdate = false;
     this.root.name = "Talent Matrix scale model";
     this.root.position.set(-1.60, tableY + this.half.y + .001, -1.61);
@@ -65,7 +71,6 @@ export class MatrixDeskModel {
       this.startFov = view.fov;
       this.sourceFrame = view.frame;
     }
-    this.ready = this.load(view).catch(() => { this.root.visible = false; });
   }
 
   private async load(view?: MatrixCityView) {

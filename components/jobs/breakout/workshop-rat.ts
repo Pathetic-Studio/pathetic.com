@@ -3,6 +3,7 @@ import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js
 import type { Resource } from "./weapons";
 import { lightWorkshopMaterial } from "./workshop-light";
 import { PartBuilder } from "./office-equipment";
+import { buildRatEyes } from "./workshop-rat-eyes";
 
 type Section = [number, number, number, number]; // position along profile, upper/lower silhouette, transverse radius
 const flank: Section[] = [
@@ -60,9 +61,12 @@ const nape: Section[] = [
   [667, 372, 419, 24],
 ];
 const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
-const clamp = THREE.MathUtils.clamp;
 
 const unit = 1 / 1150;
+
+function whiskerPad(z: number, y: number) {
+  return 11.5 * Math.exp(-(((z - 825) / 45) ** 2) - ((y - 393) / 22) ** 2);
+}
 
 function skinAt(rows: Section[], t: number, a: number) {
   const segment = Math.min(rows.length - 2, Math.floor(t * (rows.length - 1)));
@@ -79,35 +83,58 @@ function skinAt(rows: Section[], t: number, a: number) {
     bottom = sample(2);
   const y = (top + bottom) / 2 - (Math.cos(a) * (bottom - top)) / 2;
   // Paired whisker pads flare low on the muzzle. A slimmer bridge leads to the nose.
-  const cheek = rows === skull ? 7.5 * Math.exp(-(((along - 822) / 48) ** 2) - ((y - 395) / 23) ** 2) : 0;
+  const cheek = rows === skull ? whiskerPad(along, y) : 0;
   return V(Math.sin(a) * (sample(3) + cheek), y, along);
 }
 
-// The two photographic projections meet on the cheeks; both are anchored to the pelt.
+// The top of the atlas holds two unwrapped pelts, body on the left and face on
+// the right. Both flanks share the markings running from the spine to the belly.
+function coatU(head: boolean, around: number) {
+  return ((head ? 260 : 4) + 248 * around) / 512;
+}
+
+function coatV(head: boolean, z: number) {
+  const t = THREE.MathUtils.clamp(head ? (z - 513) / 364 : (z - 303) / 350, 0, 1);
+  return 1 - (4 + 504 * (1 - t)) / 640;
+}
+
+function cheekSurface(z: number, y: number, uv?: THREE.Vector2) {
+  const i = skull.findIndex(section => section[0] >= z);
+  const lo = skull[i - 1], hi = skull[i]; // both eyes and whiskers lie inside these profile sections
+  const t = (z - lo[0]) / (hi[0] - lo[0]);
+  const top = THREE.MathUtils.lerp(lo[1], hi[1], t), bottom = THREE.MathUtils.lerp(lo[2], hi[2], t);
+  const angle = Math.acos(THREE.MathUtils.clamp(1 - 2 * (y - top) / (bottom - top), -1, 1));
+  const radius = THREE.MathUtils.lerp(lo[3], hi[3], t);
+  uv?.set(coatU(true, angle / Math.PI), coatV(true, z));
+  return (radius + whiskerPad(z, y)) * Math.sin(angle);
+}
+
+function fitLidToCheek(p: THREE.Vector3, side: number, outer: number, uv?: THREE.Vector2) {
+  const surface = cheekSurface(615 + p.z, 407 - p.y, uv);
+  p.x = THREE.MathUtils.lerp(p.x, side * (surface - .9), outer);
+}
+
 function peltGeometry(rows: Section[], head: boolean) {
   const vertices: number[] = [],
     uv: number[] = [],
-    frontal: number[] = [],
+    colors: number[] = [],
     indices: number[] = [];
-  const rings = 36,
-    sides = 44,
+  const rings = rows === nape ? 14 : rows === haunch ? 22 : 32,
+    sides = rows === nape || rows === haunch ? 28 : 40,
     originZ = head ? 615 : 530,
     originY = head ? 407 : 847;
   for (let j = 0; j <= rings; j++)
     for (let i = 0; i <= sides; i++) {
-      const p = skinAt(rows, j / rings, (i * Math.PI * 2) / sides);
+      const t = j / rings, s = i / sides, a = Math.PI + s * Math.PI * 2;
+      const p = skinAt(rows, t, a);
       vertices.push(p.x, originY - p.y, p.z - originZ);
-      uv.push(0.5 * clamp((p.z - 240) / 704, 0.003, 0.997), clamp(1 - (p.y - 177) / 704, 0.003, 0.997));
-      const fy =
-        p.y < 322
-          ? THREE.MathUtils.mapLinear(p.y, 260, 322, 0.156, 0.396)
-          : p.y < 400
-            ? THREE.MathUtils.mapLinear(p.y, 322, 400, 0.396, 0.67)
-            : THREE.MathUtils.mapLinear(p.y, 400, 484, 0.67, 0.85);
-      frontal.push(
-        0.5 + 0.5 * clamp(0.5 + p.x / (head ? 422 : 630), 0.017, 0.983),
-        1 - clamp(head ? fy : 0.742 + ((p.y - 292) / 550) * 0.248, 0.015, 0.985),
-      );
+      uv.push(coatU(head, Math.abs(2 * s - 1)), coatV(head, p.z));
+      const underside = THREE.MathUtils.smoothstep(-Math.cos(a), -.28, .88);
+      const muzzle = head ? THREE.MathUtils.smoothstep(p.z, 700, 851)
+        * THREE.MathUtils.smoothstep(-Math.cos(a), -.62, .28) : 0;
+      const saddle = 1 - .22 * (1 - underside) * Math.sin(Math.PI * t);
+      colors.push(saddle + 1.22 * underside + .79 * muzzle,
+        .98 * saddle + 1.26 * underside + .86 * muzzle, .95 * saddle + 1.25 * underside + .93 * muzzle);
       if (j < rings && i < sides) {
         const a = j * (sides + 1) + i,
           b = a + sides + 1;
@@ -126,8 +153,16 @@ function peltGeometry(rows: Section[], head: boolean) {
   g.setIndex(indices);
   g.setAttribute("position", new THREE.Float32BufferAttribute(vertices, 3));
   g.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2));
-  g.setAttribute("portraitUv", new THREE.Float32BufferAttribute(frontal, 2));
+  g.setAttribute("color", new THREE.Float32BufferAttribute(colors, 3));
   g.computeVertexNormals();
+  // The UV seam has two vertices at the same position. Share their lighting.
+  const normals = g.getAttribute("normal"), first = new THREE.Vector3(), last = new THREE.Vector3();
+  for (let j = 0; j <= rings; j++) {
+    const start = j * (sides + 1), end = start + sides;
+    first.fromBufferAttribute(normals, start).add(last.fromBufferAttribute(normals, end)).normalize();
+    normals.setXYZ(start, first.x, first.y, first.z);
+    normals.setXYZ(end, first.x, first.y, first.z);
+  }
   return g;
 }
 
@@ -152,7 +187,7 @@ function curved(points: THREE.Vector3[], radius: number, tip: number, segments =
   return g;
 }
 
-function pinna(side: number, coat: THREE.Texture, resources: Resource[], cabinet: THREE.Group) {
+function pinna(side: number, material: THREE.Material, resources: Resource[]) {
   // A pinna is a curled, thin shell. Its bowl faces partly outwards even in profile.
   const vertices: number[] = [],
     uv: number[] = [],
@@ -172,7 +207,7 @@ function pinna(side: number, coat: THREE.Texture, resources: Resource[], cabinet
         h * (side > 0 ? 47 : 44),
         (r * r - 1) * 14 + rim + 5 * h * w + fold,
       );
-      uv.push(0.5 + (0.5 * ((side > 0 ? 323 : 75) + w * 43)) / 400, 1 - (77 - h * 60) / 400);
+      uv.push(((side > 0 ? 112 : 0) + 56 + 53 * w) / 512, (64 + 61 * h) / 640);
       if (j < ringCount && i < slices) {
         const k = j * (slices + 1) + i;
         indices.push(k, k + slices + 1, k + 1, k + 1, k + slices + 1, k + slices + 2);
@@ -183,12 +218,10 @@ function pinna(side: number, coat: THREE.Texture, resources: Resource[], cabinet
   g.setAttribute("position", new THREE.Float32BufferAttribute(vertices, 3));
   g.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2));
   g.computeVertexNormals();
-  const material = new THREE.MeshBasicMaterial({ map: coat, side: THREE.DoubleSide, toneMapped: false });
-  lightWorkshopMaterial(material, cabinet, true);
   const mesh = new THREE.Mesh(g, material);
   mesh.position.set(side * 67, 124, 2 + (side > 0 ? 14 : 0));
   mesh.rotation.set(-0.22, side * 0.76, side * -0.22);
-  resources.push(g, material);
+  resources.push(g);
   return mesh;
 }
 
@@ -201,22 +234,29 @@ function guardHairs(rows: Section[], head: boolean, resources: Resource[], cabin
   const positions: number[] = [],
     colors: number[] = [],
     color = new THREE.Color();
-  for (let i = 0; i < (head ? 620 : 1180); i++) {
+  for (let i = 0; i < (head ? 365 : 760); i++) {
     const t = 0.03 + 0.92 * next(),
       angle = next() * Math.PI * 2,
       p = skinAt(rows, t, angle);
-    const normal = V(Math.sin(angle), Math.cos(angle), head ? 0.24 : 0.1).normalize();
+    if (head && p.z > 808) continue;
+    const back = skinAt(rows, t - .008, angle).sub(skinAt(rows, t + .008, angle));
+    back.y *= -1;
+    back.normalize();
+    const around = skinAt(rows, t, angle + .01).sub(p);
+    around.y *= -1;
+    around.normalize();
+    const normal = around.clone().cross(back).normalize();
     const at = V(p.x, (head ? 407 : 847) - p.y, p.z - (head ? 615 : 530)).addScaledVector(normal, 0.4);
-    const len = (head ? 3.7 : 5.5) * (1 + next() * 1.45);
+    const len = (head ? 3.1 : 5.2) * (.8 + next());
     const tip = at
       .clone()
-      .addScaledVector(normal, len * 0.42)
-      .add(V(0, -len * 0.35, -len * 0.84));
-    const width = 0.32 + 0.48 * next(),
-      dx = width * Math.cos(angle),
-      dy = -width * Math.sin(angle);
-    positions.push(at.x - dx, at.y - dy, at.z, at.x + dx, at.y + dy, at.z + 0.18, tip.x, tip.y, tip.z);
-    color.set(next() < 0.76 ? 0x756253 : 0xad9382).multiplyScalar(0.55 + next() * 0.51);
+      .addScaledVector(normal, len * .22)
+      .addScaledVector(back, len)
+      .addScaledVector(around, len * Math.sin(angle) * .21);
+    const width = .14 + .25 * next();
+    positions.push(at.x - width * around.x, at.y - width * around.y, at.z - width * around.z,
+      at.x + width * around.x, at.y + width * around.y, at.z + width * around.z, tip.x, tip.y, tip.z);
+    color.set(next() < .8 ? 0x736254 : 0xa39380).multiplyScalar(.75 + next() * .35);
     for (let j = 0; j < 3; j++) colors.push(color.r, color.g, color.b);
   }
   const g = new THREE.BufferGeometry();
@@ -316,6 +356,49 @@ function courierCap(photo: THREE.Texture, cabinet: THREE.Group, resources: Resou
   return cap;
 }
 
+function buildTail(atlas: THREE.Texture, cabinet: THREE.Group, resources: Resource[]) {
+  // It leaves the spine behind the haunch, then rests on the near side of the mat.
+  const path = new THREE.CatmullRomCurve3([
+    V(-7, 143, -176), V(-24, 100, -207), V(-58, 58, -249), V(-95, 25, -282),
+    V(-131, 13, -282), V(-169, 11, -242), V(-197, 8.5, -179), V(-214, 7, -101),
+    V(-210, 6, -28), V(-190, 5.5, 28), V(-156, 7, 64), V(-130, 14, 68), V(-119, 22, 49),
+  ]);
+  const rings = 76, sides = 12;
+  const g = new THREE.TubeGeometry(path, rings, 1, sides, false);
+  const pos = g.getAttribute("position"), uv = g.getAttribute("uv");
+  const colors = new Float32Array(pos.count * 3), tipPose = new Float32Array(pos.count * 3);
+  const radial = new THREE.Vector3(), center = new THREE.Vector3();
+  for (let i = 0; i <= rings; i++) {
+    const t = i / rings;
+    path.getPointAt(t, center);
+    const radius = .65 + 11.5 * (1 - t) ** .83 + 4.2 * Math.exp(-t * 10);
+    const loose = THREE.MathUtils.smootherstep(t, .54, 1);
+    for (let j = 0; j <= sides; j++) {
+      const k = i * (sides + 1) + j;
+      radial.fromBufferAttribute(pos, k).sub(center).normalize();
+      const belly = THREE.MathUtils.smoothstep(-radial.y, -.7, .83);
+      const base = THREE.MathUtils.smoothstep(t, .02, .28);
+      const shade = .55 + .35 * base + .10 * belly;
+      colors.set([shade, shade * (.86 + .14 * belly), shade * (.83 + .17 * belly)], k * 3);
+      const r = radius * (1 + .019 * Math.cos(2 * Math.PI * (37.5 * t + .1 * Math.sin(j * 6 * Math.PI / sides))));
+      const x = center.x + radial.x * r, y = center.y + radial.y * r * .9, z = center.z + radial.z * r;
+      pos.setXYZ(k, x, y, z);
+      uv.setXY(k, (227 + 153 * t) / 512, (3 + 121 * j / sides) / 640);
+      // The base and contact bend stay planted as the last few centimetres uncurl.
+      tipPose.set([x + loose * 11, y + loose * loose * 3.4, z + loose * 19], k * 3);
+    }
+  }
+  g.setAttribute("color", new THREE.BufferAttribute(colors, 3));
+  g.computeVertexNormals();
+  g.morphAttributes.position = [new THREE.BufferAttribute(tipPose, 3)];
+  const skin = new THREE.MeshBasicMaterial({ map: atlas, vertexColors: true, toneMapped: false });
+  lightWorkshopMaterial(skin, cabinet, true);
+  const tail = new THREE.Mesh(g, skin);
+  tail.name = "Rat tail";
+  resources.push(g, skin);
+  return tail;
+}
+
 export function buildWorkshopRat(
   texture: THREE.Texture,
   resources: Resource[],
@@ -333,154 +416,72 @@ export function buildWorkshopRat(
   body.add(head);
   head.position.set(0, 440, 85);
   head.add(courierCap(capPhoto, cabinet, resources));
-  const coat = new THREE.MeshBasicMaterial({ map: texture, toneMapped: false });
-  const portrait = coat.clone(),
-    trunk = coat.clone();
-  for (const [material, headProjection] of [
-    [portrait, true],
-    [trunk, false],
-  ] as const) {
-    material.customProgramCacheKey = () => (headProjection ? "rat-skull" : "rat-flank");
-    material.onBeforeCompile = (shader) => {
-      const surfaceVars =
-        "varying vec2 vPortraitUv; varying float vPortraitMix; varying vec3 vCoatP; varying vec3 vCoatN;\n";
-      shader.vertexShader = "attribute vec2 portraitUv; " + surfaceVars + shader.vertexShader;
-      shader.vertexShader = shader.vertexShader.replace(
-        "#include <project_vertex>",
-        `#include <project_vertex>
-      vPortraitUv=portraitUv; vCoatP=position; vCoatN=normal;
-      vPortraitMix=` +
-          (headProjection
-            ? "max(smoothstep(.04,.56,normal.z), smoothstep(.1,.56,-normal.y))*smoothstep(32.,138.,position.z);"
-            : "smoothstep(.13,.68,abs(normal.z));"),
-      );
-      shader.fragmentShader =
-        surfaceVars +
-        `
-        vec2 furTile(vec2 p) {
-          vec2 mirrored=abs(fract(p/360.)*2.-1.);
-          return vec2(.003,.704)+mirrored*vec2(.144,.29);
-        }
-      ` +
-        shader.fragmentShader;
-      shader.fragmentShader = shader.fragmentShader.replace(
-        "#include <map_fragment>",
-        `vec4 portrait=mix(texture2D(map,vMapUv),texture2D(map,vPortraitUv),vPortraitMix);
-         vec3 n=normalize(vCoatN);
-         vec2 tileCoord=abs(n.x)>abs(n.z) ? vec2(vCoatP.z,vCoatP.y) : vec2(vCoatP.x,vCoatP.y);
-         if(abs(n.y)>max(abs(n.x),abs(n.z))) tileCoord=vec2(vCoatP.x,vCoatP.z);
-         vec4 fibre=texture2D(map,furTile(tileCoord+vec2(.36*vCoatP.y,0.)));
-         ` +
-          (headProjection
-            ? "float edge=.85*smoothstep(.03,.52,-n.y);"
-            : "float edge=max(smoothstep(.13,.65,1.-abs(n.x)), 1.-smoothstep(-100.,-40.,vCoatP.z));") +
-          "diffuseColor*=mix(portrait,fibre,edge);",
-      );
-    };
-  }
-  lightWorkshopMaterial(coat, cabinet, true);
-  lightWorkshopMaterial(portrait, cabinet, true);
-  lightWorkshopMaterial(trunk, cabinet, true);
-  for (const [part, rows, isHead, mat] of [
-    [body, flank, false, trunk],
-    [body, nape, false, trunk],
-    [head, skull, true, portrait],
-  ] as const) {
-    const g = peltGeometry(rows, isHead);
-    part.add(new THREE.Mesh(g, mat));
-    if (rows !== nape) part.add(guardHairs(rows, isHead, resources, cabinet));
-    resources.push(g);
-  }
-  resources.push(coat, portrait, trunk);
-  for (const side of [-1, 1]) {
-    const leg = peltGeometry(haunch, false);
-    const hip = new THREE.Mesh(leg, trunk);
-    hip.position.x = side * 62;
-    body.add(hip);
-    resources.push(leg);
-  }
-  const skin = new THREE.MeshStandardMaterial({ color: 0xa17062, roughness: 0.86 }),
-    claw = new THREE.MeshStandardMaterial({ color: 0xd6b99a, roughness: 0.65 });
-
-  const whiskers = new THREE.MeshBasicMaterial({ color: 0x9a867a, toneMapped: false });
-  lightWorkshopMaterial(skin, cabinet, true);
-  lightWorkshopMaterial(claw, cabinet, true);
-  resources.push(skin, claw, whiskers);
   const merge = (parent: THREE.Group, material: THREE.Material, parts: THREE.BufferGeometry[]) => {
     const g = mergeGeometries(parts)!;
-    parts.forEach((p) => p.dispose());
+    parts.forEach(p => p.dispose());
     resources.push(g);
     parent.add(new THREE.Mesh(g, material));
   };
-  const tailPath = [
-    V(8, 74, -170),
-    V(43, 37, -217),
-    V(89, 16, -222),
-    V(135, 7, -193),
-    V(159, 5, -127),
-    V(153, 5, -49),
-    V(145, 6, 29),
-    V(167, 6, 81),
-  ];
-  const tail = curved(tailPath, 11.2, 0.07, 84, 10);
-  const v = tail.getAttribute("position"),
-    colors = new Float32Array(v.count * 3),
-    tint = new THREE.Color();
-  for (let i = 0; i < v.count; i++) {
-    const ring = Math.floor(i / 11);
-    tint.set(i % 11 < 5 ? 0xaf8177 : 0x9d776c).multiplyScalar(0.91 + 0.075 * Math.cos(ring * 2.2));
-    tint.toArray(colors, i * 3);
+  const coat = new THREE.MeshBasicMaterial({ map: texture, vertexColors: true, toneMapped: false });
+  const photo = new THREE.MeshBasicMaterial({ map: texture, side: THREE.DoubleSide, toneMapped: false });
+  lightWorkshopMaterial(coat, cabinet, true);
+  lightWorkshopMaterial(photo, cabinet, true);
+  resources.push(coat, photo);
+  merge(body, coat, [peltGeometry(flank, false), peltGeometry(nape, false),
+    peltGeometry(haunch, false).translate(-62, 0, 0), peltGeometry(haunch, false).translate(62, 0, 0)]);
+  const face = peltGeometry(skull, true);
+  head.add(new THREE.Mesh(face, coat));
+  resources.push(face);
+  body.add(guardHairs(flank, false, resources, cabinet));
+  head.add(guardHairs(skull, true, resources, cabinet));
+
+  const skin = new THREE.MeshStandardMaterial({ color: 0xb88579, roughness: .8 });
+  const claw = new THREE.MeshStandardMaterial({ color: 0xd6b99a, roughness: .65 });
+  const whiskers = new THREE.MeshBasicMaterial({ color: 0xb7a59a, toneMapped: false });
+  const crease = new THREE.MeshBasicMaterial({ color: 0x523933, toneMapped: false });
+  lightWorkshopMaterial(skin, cabinet, true);
+  lightWorkshopMaterial(claw, cabinet, true);
+  resources.push(skin, claw, whiskers, crease);
+  const tail = buildTail(texture, cabinet, resources);
+  body.add(tail);
+  const setBlink = buildRatEyes(head, texture, cabinet, resources, fitLidToCheek);
+
+  const nose = new THREE.SphereGeometry(1, 16, 10);
+  const noseVertices = nose.getAttribute("position"), noseUV = nose.getAttribute("uv");
+  for (let i = 0; i < noseVertices.count; i++) {
+    const x = noseVertices.getX(i), y = noseVertices.getY(i);
+    noseUV.setXY(i, (403 + 14 * x) / 512, (15 + 9 * y) / 640);
+    noseVertices.setXYZ(i, x * (11.9 + y * 2.5), 8.2 + y * 8.1, 259.8 + noseVertices.getZ(i) * 6.6);
   }
-  const tailMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.81 });
-  lightWorkshopMaterial(tailMat, cabinet, true);
-  tail.setAttribute("color", new THREE.BufferAttribute(colors, 3));
-  body.add(new THREE.Mesh(tail, tailMat));
-  resources.push(tail, tailMat);
-  const eye = new THREE.MeshStandardMaterial({ color: 0x191612, roughness: 0.15 });
-  const catchlight = new THREE.MeshBasicMaterial({ color: 0xf5d7a7 });
-  const eyeShells: THREE.BufferGeometry[] = [],
-    reflections: THREE.BufferGeometry[] = [];
-  const nose = new THREE.SphereGeometry(1, 18, 12).scale(10.8, 6.8, 5.8).translate(0, 8, 259);
-  const muzzle: THREE.BufferGeometry[] = [nose];
-  resources.push(eye, catchlight);
+  nose.computeVertexNormals();
+  head.add(new THREE.Mesh(nose, photo));
+  resources.push(nose);
+  const muzzleLines: THREE.BufferGeometry[] = [];
+  const wires: THREE.BufferGeometry[] = [];
   for (const side of [-1, 1]) {
-    eyeShells.push(new THREE.SphereGeometry(1, 18, 12).scale(7.8, 9.0, 10.8).translate(side * 65.6, 82, 131));
-    muzzle.push(
-      curved(
-        [V(side * 67.4, 84, 120), V(side * 69.5, 90, 125), V(side * 68, 90.5, 133), V(side * 64.5, 85, 141)],
-        1.5,
-        0.32,
-        10,
-        5,
-      ),
-    );
-    eyeShells.push(new THREE.SphereGeometry(1, 8, 6).scale(2.3, 1.7, 1.7).translate(side * 5.5, 9, 264));
-    eyeShells.push(
-      curved([V(0, 3, 262), V(side * 3, 1, 256), V(side * 9, 0, 250), V(side * 14, -1.5, 242)], 1.35, 0.16, 8, 5),
-    );
-    reflections.push(new THREE.SphereGeometry(1.48, 8, 6).translate(side * 71.2, 86.3, 136));
-    const ear = pinna(side, texture, resources, cabinet);
+    muzzleLines.push(new THREE.SphereGeometry(1, 8, 6).scale(2.4, 1.25, 1.2).translate(side * 5.5, 10, 264.9));
+    muzzleLines.push(curved([V(0, 3, 264), V(side * 3, 1, 256), V(side * 9, 0, 250), V(side * 14, -1.5, 242)], 1, .16, 8, 5));
+    const ear = pinna(side, photo, resources);
     ears.push(ear);
     head.add(ear);
-    const wires: THREE.BufferGeometry[] = [];
     for (let i = 0; i < 7; i++) {
-      const start = V(side * (23 + i * 1.5), 10 + i * 1.4, 230 - i * 2.4);
+      const z = 234 - i * 4 + (i % 2) * 2, y = 7 + (i % 2) * 7 + i * .8;
+      const x = cheekSurface(615 + z, 407 - y);
+      const spread = 34 - i * 13, rise = i * 6 - 15;
       wires.push(
         curved(
           [
-            start,
-            V(side * (41 + i * 2), 12 + i * 3, 241 - i * 3),
-            V(side * (70 + i * 3), 9 + i * 5, 246 - i * 6),
-            V(side * (88 + 12 * Math.sin(i * 1.9) + i * 3), -8 + i * 7, 239 - i * 11),
+            V(side * (x - .7), y, z), V(side * (x + 15), y + 3 + rise * .15, z + spread * .18),
+            V(side * (x + 39), y + 6 + rise * .55, z + spread * .59),
+            V(side * (x + 60 + 9 * Math.sin(i * 1.9)), y + rise, z + spread),
           ],
-          0.58,
+          .51 + .08 * (i % 3),
           0.08,
           9,
           4,
         ),
       );
     }
-    merge(head, whiskers, wires);
     const arm = new THREE.Group();
     arm.position.set(side * 78, 326, 74 + (side > 0 ? 15 : 0));
     body.add(arm);
@@ -494,9 +495,9 @@ export function buildWorkshopRat(
     for (let i = 0; i < mapped.count; i++) {
       const along = mapped.getX(i),
         across = mapped.getY(i);
-      mapped.setXY(i, 0.73 + 0.072 * Math.cos(across * Math.PI * 2), 0.24 - along * 0.17);
+      mapped.setXY(i, coatU(false, .39 + .19 * across), coatV(false, 570 - along * 83));
     }
-    arm.add(new THREE.Mesh(foreleg, coat));
+    arm.add(new THREE.Mesh(foreleg, photo));
     resources.push(foreleg);
     if (side > 0) arm.rotation.z = 0.13;
     const paw: THREE.BufferGeometry[] = [curved([V(side * -3, -70, 127), V(0, -68, 156), V(0, -63, 177)], 10, 0.64)];
@@ -523,8 +524,7 @@ export function buildWorkshopRat(
     merge(arm, skin, paw);
     merge(arm, claw, nails);
   }
-  merge(head, eye, eyeShells);
-  merge(head, skin, muzzle);
-  merge(head, catchlight, reflections);
-  return { rat, head, paws, ears };
+  merge(head, crease, muzzleLines);
+  merge(head, whiskers, wires);
+  return { rat, head, paws, ears, setBlink, tail };
 }

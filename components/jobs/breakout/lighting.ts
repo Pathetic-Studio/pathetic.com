@@ -1,5 +1,4 @@
 import * as THREE from "three";
-import { RectAreaLightUniformsLib } from "three/examples/jsm/lights/RectAreaLightUniformsLib.js";
 import type { Resource } from "./weapons";
 
 // Keep actual fixtures and light emitters together, including the visible front pair.
@@ -14,7 +13,8 @@ const PANEL_RADIANCE = 22 * (1.5 * .65) / (PANEL_EMITTER_SIZE * PANEL_EMITTER_SI
 
 /** Fluorescent downlighting indoors, with a separate cached daylight shadow outside. */
 export function createBreakoutLighting(scene: THREE.Scene, resources: Resource[], compact: boolean) {
-  RectAreaLightUniformsLib.init();
+  const ready = compact ? undefined : import("three/examples/jsm/lights/RectAreaLightUniformsLib.js")
+    .then(({ RectAreaLightUniformsLib }) => RectAreaLightUniformsLib.init());
   const hemisphere = new THREE.HemisphereLight(0xe7e8dc, 0x9e9a88, .55);
   const roomShadow = new THREE.SpotLight(0xfff5e4, 38, 16, 1.08, .8, 2);
   roomShadow.position.set(OFFICE_LIGHT_PANELS[2][0], PANEL_EMITTER_HEIGHT, OFFICE_LIGHT_PANELS[2][1]); roomShadow.target.position.set(0, .45, -1.9);
@@ -35,15 +35,26 @@ export function createBreakoutLighting(scene: THREE.Scene, resources: Resource[]
   sun.shadow.autoUpdate = false;
   scene.add(hemisphere, roomShadow, roomShadow.target, sun, sun.target);
   resources.push({ dispose() { roomShadow.shadow.dispose(); sun.shadow.dispose(); } });
+  // A wide cone approximates each diffuser's downward falloff on phones.
+  // Match its on-axis intensity to the panel radiance times its emitting area.
+  const lampIntensity = compact ? PANEL_RADIANCE * PANEL_EMITTER_SIZE ** 2 : PANEL_RADIANCE;
   const lamps = OFFICE_LIGHT_PANELS.map(([x, z]) => {
-    const light = new THREE.RectAreaLight(0xfff5e4, PANEL_RADIANCE, PANEL_EMITTER_SIZE, PANEL_EMITTER_SIZE);
-    light.position.set(x, PANEL_EMITTER_HEIGHT, z); light.lookAt(x, 0, z); scene.add(light);
+    const light = compact
+      ? new THREE.SpotLight(0xfff5e4, lampIntensity, 20, Math.PI / 2, 1, 2)
+      : new THREE.RectAreaLight(0xfff5e4, lampIntensity, PANEL_EMITTER_SIZE, PANEL_EMITTER_SIZE);
+    light.position.set(x, PANEL_EMITTER_HEIGHT, z);
+    if (light instanceof THREE.SpotLight) {
+      light.target.position.set(x, 0, z);
+      scene.add(light.target);
+    } else light.lookAt(x, 0, z);
+    scene.add(light);
     return { light, fixture: undefined as THREE.Object3D | undefined };
   });
   const indoorSky = new THREE.Color(0xe7e8dc), outdoorSky = new THREE.Color(0xdbe6e9);
   const indoorGround = new THREE.Color(0x9e9a88), outdoorGround = new THREE.Color(0x79765a);
   let lastDestruction = -1, wasMoving = false;
   return {
+    ready,
     invalidate() { roomShadow.shadow.needsUpdate = true; sun.shadow.needsUpdate = true; },
     attachFixtures(fixtures: THREE.Object3D[]) { lamps.forEach((lamp, i) => { lamp.fixture = fixtures[i]; }); },
     update(cameraZ: number, destructionRevision = 0, moving = true) {
@@ -67,7 +78,7 @@ export function createBreakoutLighting(scene: THREE.Scene, resources: Resource[]
         // Prewarm the outdoor variant without fluorescent lights: no area-light
         // calculations are needed on every grass pixel once the office is behind us.
         lamp.light.visible = outside < 1;
-        lamp.light.intensity = lamp.fixture?.visible === false ? 0 : PANEL_RADIANCE * (1 - outside);
+        lamp.light.intensity = lamp.fixture?.visible === false ? 0 : lampIntensity * (1 - outside);
       }
     },
   };

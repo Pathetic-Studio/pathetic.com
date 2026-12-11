@@ -5,6 +5,8 @@ import { buildWorkshopSet } from "./workshop-terminal";
 import { buildWorkshopElectricity } from "./workshop-electricity";
 
 const workingYaw = Math.PI / 2;
+const firstBlink = 1.45;
+const blinkIntervals = [4.2, 3.35, 5.1, 3.8];
 export type RatSound = (kind: "reveal" | "teleport", point: THREE.Vector3) => void;
 
 function loadWorkshopTexture(path: string, resources: Resource[]) {
@@ -32,6 +34,8 @@ export class MonitorWorkshop {
   private actors = new THREE.Group();
   private state: "hidden" | "watching" | "departing" | "gone" = "hidden";
   private seconds = 0;
+  private blinkAt = firstBlink;
+  private blinkIndex = 0;
   private yaw = 0;
   private pitch = 0;
   private eye = new THREE.Vector3();
@@ -99,6 +103,20 @@ export class MonitorWorkshop {
       return;
     }
 
+    const blinkTime = t - this.blinkAt;
+    if (blinkTime >= .24) {
+      this.operator.setBlink(0);
+      this.blinkAt = t + blinkIntervals[this.blinkIndex];
+      this.blinkIndex = (this.blinkIndex + 1) % blinkIntervals.length;
+    } else if (blinkTime >= 0) {
+      const closure = THREE.MathUtils.smoothstep(blinkTime, 0, .078)
+        * (1 - THREE.MathUtils.smoothstep(blinkTime, .115, .24));
+      this.operator.setBlink(closure);
+    }
+    const tailPhase = ((t % 6.8) - 1.1) / 2.05;
+    this.operator.tail.morphTargetInfluences![0] = reduced || tailPhase < 0 || tailPhase > 1
+      ? 0 : Math.sin(Math.PI * tailPhase) ** 2;
+
     head.getWorldPosition(this.eye);
     if (pointer) {
       // Measure the cursor from the skull in units of the CRT opening. Even a
@@ -134,6 +152,8 @@ export class MonitorWorkshop {
 
   reset() {
     this.seconds = this.yaw = this.pitch = 0;
+    this.blinkAt = firstBlink;
+    this.blinkIndex = 0;
     this.state = "hidden";
     this.root.visible = false;
     this.root.add(this.actors);
@@ -142,6 +162,8 @@ export class MonitorWorkshop {
     this.actors.scale.setScalar(1);
     this.actors.visible = true;
     const { rat, head, paws, ears } = this.operator;
+    this.operator.setBlink(0);
+    this.operator.tail.morphTargetInfluences![0] = 0;
     rat.visible = true;
     if (this.shadow) this.shadow.visible = true;
     rat.rotation.y = workingYaw;

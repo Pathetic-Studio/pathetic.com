@@ -29,8 +29,11 @@ const JOB_LAYOUTS = [
 const weaponImage = (id: WeaponId) => `/images/jobs-breakout/tools/${id}.webp`;
 const weaponOptions = WEAPONS.map(tool => ({ value: tool.id, label: tool.name, image: weaponImage(tool.id) }));
 
-export default function JobsBreakout({ jobs, radioSource, presentation, initialLocation }: {
+type PostingPalette = Pick<JobsSceneJob, "key" | "panelColor" | "textColor">;
+
+export default function JobsBreakout({ jobs, postingColors, radioSource, presentation, initialLocation }: {
   jobs: JobsSceneJob[]; radioSource: string; presentation: "noticeboard" | "stars"; initialLocation: BoardLocation;
+  postingColors?: Promise<PostingPalette[]>;
 }) {
   const noticeboard = presentation === "noticeboard";
   const boardButton = useRef<HTMLButtonElement>(null);
@@ -38,13 +41,19 @@ export default function JobsBreakout({ jobs, radioSource, presentation, initialL
   const host = useRef<HTMLDivElement>(null), engine = useRef<BreakoutEngine | null>(null), detail = useRef<HTMLElement>(null);
   const [ready, setReady] = useState(false), [failed, setFailed] = useState(false), [phase, setPhase] = useState<Phase>("ready");
   const [job, setJob] = useState<JobsSceneJob | null>(() => jobs.find(item => item.slug === initialLocation.slug) ?? null);
+  const [palettes, setPalettes] = useState<PostingPalette[]>([]);
+  useEffect(() => {
+    let current = true;
+    void postingColors?.then(colors => { if (current) setPalettes(colors); });
+    return () => { current = false; };
+  }, [postingColors]);
+  const styledJob = useMemo(() => job && { ...job, ...palettes.find(color => color.key === job.key) }, [job, palettes]);
   const [returningToBoard, setReturningToBoard] = useState(false);
   const backRequested = useRef(false);
   const [destroyed, setDestroyed] = useState(0);
   const [weapon, setWeapon] = useState<WeaponId | null>(null);
-  const [pizzaAvailable, setPizzaAvailable] = useState(false);
-  const [starAvailable, setStarAvailable] = useState(false);
-  const [drawerMode, setDrawerMode] = useState(false), [latteSpent, setLatteSpent] = useState(false);
+  const [availableTools, setAvailableTools] = useState<WeaponId[]>([]);
+  const [drawerMode, setDrawerMode] = useState(false);
   const [jobLayout, setJobLayout] = useState<JobLayout>("free");
   const [filters, setFilters] = useState<PostingFilters>(initialLocation.filters);
   const [boardStage, setBoardStage] = useState<BoardStage>("field");
@@ -128,7 +137,7 @@ export default function JobsBreakout({ jobs, radioSource, presentation, initialL
           update: next => {
             if (cancelled) return;
             setPhase(next.phase); setDestroyed(next.destroyed); setBoardStage(next.boardStage);
-            setWeapon(next.weapon); setDrawerMode(next.drawerMode); setLatteSpent(next.latteSpent); setPizzaAvailable(next.pizzaAvailable); setStarAvailable(next.starAvailable);
+            setWeapon(next.weapon); setDrawerMode(next.drawerMode); setAvailableTools(next.availableTools);
             if (!loaded || !noticeboard || next.phase === "ready" || next.phase === "escaping") return;
             const reading = next.boardStage === "approaching" || next.boardStage === "reading";
             const view = next.phase === "office" ? "office" : reading ? "board" : "jobs";
@@ -221,8 +230,12 @@ export default function JobsBreakout({ jobs, radioSource, presentation, initialL
         role={jobLayout === "overhead" ? "region" : undefined} aria-label={jobLayout === "overhead" ? "Scrollable job listings" : undefined}
         tabIndex={jobLayout === "overhead" ? 0 : undefined}>
         <div ref={host} className={styles.viewport} data-testid="breakout-scene" data-ready={ready} aria-busy={!ready && !failed}>
+          {initialLocation.view === "office" && !ready && !failed && <picture className={styles.officePoster} aria-hidden="true">
+            <source media="(pointer: coarse), (max-width: 799px)" srcSet="/images/jobs-breakout/office-entry-touch.webp" />
+            <img src="/images/jobs-breakout/office-entry-desktop.webp" alt="" data-office-poster fetchPriority="high" />
+          </picture>}
           {noticeboard && boardStage === "reading" && <NoticeboardBrowser engine={engine} paper={paper} jobs={postings} filters={filters} activeKey={job?.key} blocked={overlayOpen} />}
-          {job && (noticeboard ? <PostingDetail key={job.key} engine={engine} ready={ready} paper={paper} job={job}
+          {job && styledJob && (noticeboard ? <PostingDetail key={job.key} engine={engine} ready={ready} paper={paper} job={styledJob}
             returning={returningToBoard && (failed || (ready && boardStage === "reading"))} onClose={closeJob} onReturned={finishJobReturn} /> :
             <JobDetail ref={detail} job={job} onClose={closeJob} className={styles.jobDetail} />)}
           {!noticeboard && jobs.map((item, i) => <button key={item.key} hidden data-job-index={i} className={officeStyles.jobLabel} aria-expanded={job?.key === item.key} onClick={() => engine.current?.openJob(item)}>{item.title}</button>)}
@@ -263,8 +276,8 @@ export default function JobsBreakout({ jobs, radioSource, presentation, initialL
         ) : (
           <>
             {drawerMode && phase === "office" && <BreakoutChoiceMenu name="Weapons"
-              triggerImage={weaponImage(weapon ?? "hammer")}
-              options={weaponOptions.filter(tool => (tool.value !== "latte" || !latteSpent) && (tool.value !== "pizza" || pizzaAvailable) && (tool.value !== "star" || starAvailable))}
+              triggerImage={weaponImage(weapon ?? (availableTools.includes("hammer") ? "hammer" : availableTools[0]) ?? "bat")}
+              options={weaponOptions.filter(tool => availableTools.includes(tool.value))}
               value={weapon} disabled={controlsDisabled} open={openMenu === "Weapons"} onOpenChange={changeMenu}
               onSelect={id => { engine.current?.resumeSceneMedia(true); engine.current?.equip(id); }} />}
             <div className={styles.meter} role="progressbar" aria-label="Destruction" aria-valuemin={0}
