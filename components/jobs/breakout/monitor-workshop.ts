@@ -6,7 +6,7 @@ import { buildWorkshopElectricity } from "./workshop-electricity";
 
 const workingYaw = Math.PI / 2;
 const firstBlink = 1.45;
-const blinkIntervals = [4.2, 3.35, 5.1, 3.8];
+const blinkIntervals = [3.28, .21, 4.3, 2.94, 3.86];
 export type RatSound = (kind: "reveal" | "teleport", point: THREE.Vector3) => void;
 
 function loadWorkshopTexture(path: string, resources: Resource[]) {
@@ -63,7 +63,7 @@ export class MonitorWorkshop {
     this.operator.head.name = "Rat head";
     this.operator.head.rotation.order = "YXZ";
     this.actors.add(this.operator.rat);
-    this.electricity = buildWorkshopElectricity(this.actors, resources);
+    this.electricity = buildWorkshopElectricity(this.actors, resources, this.operator.rat);
     this.reset();
   }
 
@@ -94,7 +94,7 @@ export class MonitorWorkshop {
     const { rat, head, paws, ears } = this.operator;
     if (this.state === "departing") {
       this.electricity(t, reduced);
-      rat.visible = t < 0.21;
+      rat.visible = t < .35;
       if (this.shadow) this.shadow.visible = rat.visible;
       if (t >= 0.55) {
         this.actors.visible = false;
@@ -109,13 +109,13 @@ export class MonitorWorkshop {
       this.blinkAt = t + blinkIntervals[this.blinkIndex];
       this.blinkIndex = (this.blinkIndex + 1) % blinkIntervals.length;
     } else if (blinkTime >= 0) {
-      const closure = THREE.MathUtils.smoothstep(blinkTime, 0, .078)
-        * (1 - THREE.MathUtils.smoothstep(blinkTime, .115, .24));
+      const closure = THREE.MathUtils.smootherstep(blinkTime, 0, .068)
+        * (1 - THREE.MathUtils.smootherstep(blinkTime, .107, .24));
       this.operator.setBlink(closure);
     }
-    const tailPhase = ((t % 6.8) - 1.1) / 2.05;
+    const tailPhase = ((t % 5.7) - .76) / 2.72;
     this.operator.tail.morphTargetInfluences![0] = reduced || tailPhase < 0 || tailPhase > 1
-      ? 0 : Math.sin(Math.PI * tailPhase) ** 2;
+      ? 0 : Math.sin(Math.PI * tailPhase) ** 2 * (.82 + .18 * Math.cos(tailPhase*12));
 
     head.getWorldPosition(this.eye);
     if (pointer) {

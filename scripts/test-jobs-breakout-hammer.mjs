@@ -29,12 +29,13 @@ async function loadGeometryModel(relativePath) {
 
 try {
   await fs.symlink(path.join(root, 'node_modules'), path.join(temporary, 'node_modules'), 'dir');
-  for (const name of ['melee', 'weapon-options', 'weapons']) {
+  for (const name of ['melee', 'weapon-options', 'grip-badge', 'weapons']) {
     const source = await fs.readFile(path.join(root, 'components/jobs/breakout', `${name}.ts`), 'utf8');
     const output = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2020 } }).outputText.replace(/from "\.\/([^"]+)"/g, 'from "./$1.mjs"');
     await fs.writeFile(path.join(temporary, `${name}.mjs`), output);
   }
   const { CursorHammer } = await import(pathToFileURL(path.join(temporary, 'melee.mjs')));
+  const { getGripDropNdc } = await import(pathToFileURL(path.join(temporary, 'weapon-options.mjs')));
   const asset = await loadGeometryModel('public/models/jobs-breakout/workshop-claw-hammer.glb');
   for (const [tool, model] of [['hammer', asset], ['hammer', null], ['bat', null]]) {
     for (const [name, aspect, fov, cameraZ] of [['desktop', 1.5, 62, 2.6], ['phone', 390/844, 78, 4], ['tablet', 820/1180, 78, 4]]) {
@@ -63,7 +64,7 @@ try {
       const pointAt = p => { const ndc = p.clone().project(camera); ray.setFromCamera(new THREE.Vector2(ndc.x, ndc.y), camera); };
       const step = (dt, held = false) => {
         time += dt;
-        toolView.update(ray, camera, dt, time, held, name === "desktop" ? 0 : .24);
+        toolView.update(ray, camera, dt, time, held, getGripDropNdc(tool, name !== "desktop", name !== "desktop"));
       };
       const check = `${tool}/${model ? 'textured' : 'procedural'}/${name}`;
       const samples = [], seen = new Set();

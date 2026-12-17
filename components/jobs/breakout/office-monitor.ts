@@ -27,6 +27,8 @@ export class OfficeMonitor {
   private workshop: MonitorWorkshop;
   private contents: CrtContents;
   private core: CrtCore;
+  // A single detached piece is enough to precompile the shared glass material.
+  readonly glassShard?: THREE.Mesh;
   private frontGlass?: { mesh: THREE.Mesh; parent: THREE.Object3D; shape: Box; offset: Vec3 };
 
   constructor(model: THREE.Group, mount: THREE.Group, layout: { tableY: number; monitorZ: number }, physics: OfficeDestruction, resources: Resource[], ratSound?: RatSound, compact = false) {
@@ -112,6 +114,7 @@ export class OfficeMonitor {
       this.frontGlass = { mesh: pane, parent: pane.parent, shape, offset };
       this.body.addShape(shape, offset);
     }
+    this.glassShard = splinters[0]?.mesh;
     this.workshop = new MonitorWorkshop(opening, resources, ratSound);
     // The cabinet receives the second blow through the opening. Loose pieces
     // acquire their own pickable meshes once they leave the monitor.

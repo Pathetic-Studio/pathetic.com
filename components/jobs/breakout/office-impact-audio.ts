@@ -4,7 +4,15 @@ import { CRT_RAT_CUES, OFFICE_MATERIAL_CUES, PIZZA_CUES, STAR_BEAM_CUE } from ".
 
 export type OfficeMaterial = keyof typeof OFFICE_MATERIAL_CUES | "pizza";
 export type PizzaContact = keyof typeof PIZZA_CUES;
-type Action = keyof typeof OFFICE_ACTION_CUES;
+// The final mix appends these cues to the existing room bank, so opening
+// the ceiling never needs to fetch or decode the outside pigeon bank.
+const ACTIONS = {
+  ...OFFICE_ACTION_CUES,
+  laser: { offsets: [11.8], duration: .34, gain: .72 },
+  ignite: { offsets: [12.21], duration: 1.8, gain: .66 },
+  nest: { offsets: [14.08], duration: 1.32, gain: 1.18 },
+} as const;
+type Action = keyof typeof ACTIONS;
 type Point = { x: number; y: number; z: number };
 type Sample = { offsets: readonly number[]; duration: number };
 type Bank = { url: string; buffer?: AudioBuffer; request?: AbortController; retryAfter: number };
@@ -23,7 +31,7 @@ const SCATTER = { offsets: [0, 1.25, 2.5], duration: .46 };
 const ROCKFALL = { offsets: [3.75, 5, 6.25], duration: 1.14 };
 const PIGEON_CUES = {
   flyby: { offsets: [0, 1.61], duration: 1.55, gain: .78 },
-  impact: { offsets: [3.22, 3.69], duration: .41, gain: .90 },
+  impact: { offsets: [3.22, 3.69], duration: .41, gain: 1.19 },
 } as const;
 const VOICES = 10;
 const STAR_CONTACT = { offsets: [STAR_BEAM_CUE.offset], duration: .105 };
@@ -105,7 +113,7 @@ export class OfficeImpactAudio {
   }
 
   action(kind: Action, point?: Point) {
-    const sample = OFFICE_ACTION_CUES[kind];
+    const sample = ACTIONS[kind];
     this.offer(kind, "actions", sample, point, sample.gain, 1, Priority.Action, .055);
   }
 

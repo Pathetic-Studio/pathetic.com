@@ -28,8 +28,8 @@ function patchIndices(indices: number[], start: number, rows: number, reverse: b
 function eyePoint(basis: ReturnType<typeof eyeBasis>, x: number, arch: number, angle: number, outer = 0, clearance = 0) {
   const y = Math.sin(angle);
   return basis.center.clone()
-    .addScaledVector(basis.forward, x * (15.7 + Math.abs(outer) * .42))
-    .addScaledVector(basis.up, arch * (y * (y > 0 ? 13.2 : 10.8) + outer) + x * .85)
+    .addScaledVector(basis.forward, x * (17.35 + Math.abs(outer) * .42))
+    .addScaledVector(basis.up, arch * (y * (y > 0 ? 14.8 : 12.3) + outer) + x * .85)
     .addScaledVector(basis.normal, arch * (8.8 * Math.cos(angle) + clearance) + clearance * .18);
 }
 
@@ -59,7 +59,7 @@ export function buildRatEyes(head: THREE.Group, atlas: THREE.Texture, cabinet: T
         const row = j / lidRows, sign = upper ? 1 : -1;
         for (let i = 0; i <= columns; i++) {
           const phi = Math.PI * i / columns, x = -Math.cos(phi), arch = Math.sin(phi);
-          const lip = j === lidRows ? .57 : 1;
+          const lip = j === lidRows ? .19 : j === lidRows - 1 ? .53 : .94;
           lidColors.push(.87 * lip, .83 * lip, .8 * lip);
           lidNormals.push(basis.normal.x, basis.normal.y, basis.normal.z);
           for (let k = 0; k < poseCount; k++) {
@@ -81,7 +81,19 @@ export function buildRatEyes(head: THREE.Group, atlas: THREE.Texture, cabinet: T
   eyes.setAttribute("position", new THREE.Float32BufferAttribute(eyePositions, 3));
   eyes.setAttribute("uv", new THREE.Float32BufferAttribute(eyeUv, 2));
   eyes.computeVertexNormals();
-  const cornea = new THREE.MeshStandardMaterial({ map: atlas, roughness: .21 });
+  const cornea = new THREE.MeshStandardMaterial({ map: atlas, roughness: .13 });
+  // Two tiny window reflections and an amber limbus follow the curved eye.
+  // Both are occluded by the physical lids through the entire blink.
+  cornea.onBeforeCompile = shader => {
+    shader.fragmentShader=shader.fragmentShader.replace("#include <map_fragment>",`#include <map_fragment>
+      vec2 e=(vMapUv*vec2(512.,640.)-vec2(447.5,80.4))/vec2(60.5,45.4);
+      float iris=smoothstep(.49,.75,length(e))*(1.-smoothstep(.76,.97,length(e)));
+      float lamp=1.-smoothstep(.082,.155,length(e-vec2(.22,.32)));
+      float eyeGlint=1.-smoothstep(.035,.075,length(e-vec2(.36,.15)));
+      diffuseColor.rgb+=iris*vec3(.081,.032,.012)+vec3(lamp*1.4+eyeGlint*.75)
+        +vec3(.03,.045,.082)*smoothstep(.1,.86,e.y);
+    `);
+  };
   lightWorkshopMaterial(cornea, cabinet);
   const eyesMesh = new THREE.Mesh(eyes, cornea);
   eyesMesh.name = "Rat eyes";

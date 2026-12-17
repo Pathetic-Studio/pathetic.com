@@ -1,5 +1,11 @@
 Breakout office action sound design
 
+Final mix by scripts/prepare-breakout-mix.mjs. Range recordings layered
+with a pressure transient and two short reflections. The nest call uses
+the coo and wings credited in breakout-pigeon-credits.txt.
+Paper plane uses the Legally Global campus audio mix (plane-zap-v3,
+tree-ignite-v4 and tree-embers-v1).
+
 “Gun Range” by AlaskanMariner. CC0 1.0.
 https://freesound.org/people/AlaskanMariner/sounds/811818/
 https://cdn.freesound.org/previews/811/811818_15983207-hq.mp3

@@ -42,9 +42,9 @@ const skull: Section[] = [
   [669, 265, 478, 94],
   [706, 270, 464, 88],
   [746, 286, 447, 77],
-  [785, 307, 437, 65],
-  [816, 332, 430, 52],
-  [845, 353, 420, 37],
+  [785, 314, 437, 66],
+  [816, 342, 427, 53],
+  [845, 362, 419, 38],
   [864, 370, 413, 22],
   [874, 386, 406, 10],
   [877, 394, 402, 3],
@@ -234,11 +234,13 @@ function guardHairs(rows: Section[], head: boolean, resources: Resource[], cabin
   const positions: number[] = [],
     colors: number[] = [],
     color = new THREE.Color();
-  for (let i = 0; i < (head ? 365 : 760); i++) {
+  // Tapered fans share a root and parting. Mix longer guard hairs with
+  // down instead of outlining the body with equally spaced spikes.
+  for (let i = 0; i < (head ? 288 : 536); i++) {
     const t = 0.03 + 0.92 * next(),
       angle = next() * Math.PI * 2,
       p = skinAt(rows, t, angle);
-    if (head && p.z > 808) continue;
+    if (head && (p.z > 814 || (p.z > 718 && p.y < 350))) continue;
     const back = skinAt(rows, t - .008, angle).sub(skinAt(rows, t + .008, angle));
     back.y *= -1;
     back.normalize();
@@ -247,17 +249,23 @@ function guardHairs(rows: Section[], head: boolean, resources: Resource[], cabin
     around.normalize();
     const normal = around.clone().cross(back).normalize();
     const at = V(p.x, (head ? 407 : 847) - p.y, p.z - (head ? 615 : 530)).addScaledVector(normal, 0.4);
-    const len = (head ? 3.1 : 5.2) * (.8 + next());
-    const tip = at
-      .clone()
-      .addScaledVector(normal, len * .22)
-      .addScaledVector(back, len)
-      .addScaledVector(around, len * Math.sin(angle) * .21);
-    const width = .14 + .25 * next();
-    positions.push(at.x - width * around.x, at.y - width * around.y, at.z - width * around.z,
-      at.x + width * around.x, at.y + width * around.y, at.z + width * around.z, tip.x, tip.y, tip.z);
-    color.set(next() < .8 ? 0x736254 : 0xa39380).multiplyScalar(.75 + next() * .35);
-    for (let j = 0; j < 3; j++) colors.push(color.r, color.g, color.b);
+    const tuft = next() < .29;
+    const len = (head ? 9.5 : 14) * (.64 + next()) * (tuft ? 1.43 : 1);
+    const tilt = .6*Math.sin(angle*3+t*17);
+    const light = .77 + Math.min(1,Math.max(0,-normal.y))*.64;
+    for (let h=0;h<(tuft?6:2);h++) {
+      const spread = next()-.5;
+      const root = at.clone().addScaledVector(around,spread*7).addScaledVector(normal,-.84);
+      const tip = root.clone()
+        .addScaledVector(normal,len*(.16+next()*.35))
+        .addScaledVector(back,len*(.6+next()*.45))
+        .addScaledVector(around,len*(tilt+spread*.4));
+      const width = .44 + .81*next();
+      positions.push(root.x - width * around.x, root.y - width * around.y, root.z - width * around.z,
+        root.x + width * around.x, root.y + width * around.y, root.z + width * around.z, tip.x, tip.y, tip.z);
+      color.set(next() < .64 ? 0x796451 : 0xb39678).multiplyScalar(light*(.52 + next()*.64));
+      for (const shade of [.66,.8,1.23]) colors.push(color.r*shade,color.g*shade,color.b*shade);
+    }
   }
   const g = new THREE.BufferGeometry();
   g.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
@@ -358,7 +366,7 @@ function buildTail(atlas: THREE.Texture, cabinet: THREE.Group, resources: Resour
   const path = new THREE.CatmullRomCurve3([
     V(-7, 143, -176), V(-24, 100, -207), V(-58, 58, -249), V(-95, 25, -282),
     V(-131, 13, -282), V(-169, 11, -242), V(-197, 8.5, -179), V(-214, 7, -101),
-    V(-210, 6, -28), V(-190, 5.5, 28), V(-156, 7, 64), V(-130, 14, 68), V(-119, 22, 49),
+    V(-204, 6, -37), V(-201, 5.5, 12), V(-214, 7, 68), V(-205, 10, 99), V(-192, 24, 107),
   ]);
   const rings = 76, sides = 12;
   const g = new THREE.TubeGeometry(path, rings, 1, sides, false);
@@ -368,14 +376,15 @@ function buildTail(atlas: THREE.Texture, cabinet: THREE.Group, resources: Resour
   for (let i = 0; i <= rings; i++) {
     const t = i / rings;
     path.getPointAt(t, center);
-    const radius = .65 + 11.5 * (1 - t) ** .83 + 4.2 * Math.exp(-t * 10);
+    const radius = 1.24 + 12.4 * (1 - t) ** .77 + 4.6 * Math.exp(-t * 10);
     const loose = THREE.MathUtils.smootherstep(t, .54, 1);
     for (let j = 0; j <= sides; j++) {
       const k = i * (sides + 1) + j;
       radial.fromBufferAttribute(pos, k).sub(center).normalize();
       const belly = THREE.MathUtils.smoothstep(-radial.y, -.7, .83);
       const base = THREE.MathUtils.smoothstep(t, .02, .28);
-      const shade = .55 + .35 * base + .10 * belly;
+      const ridge = .90+.10*Math.sin(i*2.82+.25*Math.cos(j*Math.PI/3));
+      const shade = (.56 + .52 * base - .26 * belly)*ridge;
       colors.set([shade, shade * (.86 + .14 * belly), shade * (.83 + .17 * belly)], k * 3);
       const r = radius * (1 + .019 * Math.cos(2 * Math.PI * (37.5 * t + .1 * Math.sin(j * 6 * Math.PI / sides))));
       const x = center.x + radial.x * r, y = center.y + radial.y * r * .9, z = center.z + radial.z * r;
@@ -388,8 +397,15 @@ function buildTail(atlas: THREE.Texture, cabinet: THREE.Group, resources: Resour
   g.setAttribute("color", new THREE.BufferAttribute(colors, 3));
   g.computeVertexNormals();
   g.morphAttributes.position = [new THREE.BufferAttribute(tipPose, 3)];
-  const skin = new THREE.MeshBasicMaterial({ map: atlas, vertexColors: true, toneMapped: false });
-  lightWorkshopMaterial(skin, cabinet, true);
+  const skin = new THREE.MeshStandardMaterial({ map: atlas, vertexColors:true, roughness:.48 });
+  skin.onBeforeCompile = shader => {
+    shader.fragmentShader = shader.fragmentShader.replace("#include <map_fragment>", `#include <map_fragment>
+      float growth=(vMapUv.x-.443)*321.+.11*sin(vMapUv.y*171.);
+      float rings=smoothstep(.19,.46,abs(fract(growth)-.5));
+      diffuseColor.rgb*=vec3(1.08,.82,.73)*(1.-.27*rings*(1.-smoothstep(.15,.68,fwidth(growth))));
+    `);
+  };
+  lightWorkshopMaterial(skin, cabinet);
   const tail = new THREE.Mesh(g, skin);
   tail.name = "Rat tail";
   resources.push(g, skin);
@@ -421,6 +437,21 @@ export function buildWorkshopRat(
   };
   const coat = new THREE.MeshBasicMaterial({ map: texture, vertexColors: true, toneMapped: false });
   const photo = new THREE.MeshBasicMaterial({ map: texture, side: THREE.DoubleSide, toneMapped: false });
+  coat.onBeforeCompile=shader=>{
+    shader.fragmentShader = `
+      float furNoise(vec2 q){
+        vec2 cell=floor(q), f=fract(q); f=f*f*(3.-2.*f);
+        vec4 h=fract(52.982*fract(dot(cell,vec2(.06711,.00584))+vec4(0.,.06711,.00584,.07295)));
+        return mix(mix(h.x,h.y,f.x),mix(h.z,h.w,f.x),f.y);
+      }
+    `+shader.fragmentShader.replace("#include <map_fragment>",`#include <map_fragment>
+      vec2 q=vMapUv*vec2(730.,87.);
+      q.x+=4.*sin(q.y*.51+q.x*.03)+1.5*sin(q.y*1.13);
+      float fur=furNoise(q)*.6+.4*furNoise(q*vec2(1.86,1.54));
+      float grain=(fur-.5)*(1.-smoothstep(.62,2.5,fwidth(q.x)));
+      diffuseColor.rgb*=vec3(.95,.94,1.02)*(1.+grain*1.38);
+    `);
+  };
   lightWorkshopMaterial(coat, cabinet, true);
   lightWorkshopMaterial(photo, cabinet, true);
   resources.push(coat, photo);
@@ -432,11 +463,11 @@ export function buildWorkshopRat(
   body.add(guardHairs(flank, false, resources, cabinet));
   head.add(guardHairs(skull, true, resources, cabinet));
 
-  const skin = new THREE.MeshStandardMaterial({ color: 0xb88579, roughness: .8 });
-  const claw = new THREE.MeshStandardMaterial({ color: 0xd6b99a, roughness: .65 });
+  const skin = new THREE.MeshStandardMaterial({ color: 0xc28070, roughness: .58 });
+  const claw = new THREE.MeshStandardMaterial({ color: 0xf1d3ad, roughness: .42 });
   const whiskers = new THREE.MeshBasicMaterial({ color: 0xb7a59a, toneMapped: false });
   const crease = new THREE.MeshBasicMaterial({ color: 0x523933, toneMapped: false });
-  lightWorkshopMaterial(skin, cabinet, true);
+  lightWorkshopMaterial(skin, cabinet);
   lightWorkshopMaterial(claw, cabinet, true);
   resources.push(skin, claw, whiskers, crease);
   const tail = buildTail(texture, cabinet, resources);
@@ -448,13 +479,13 @@ export function buildWorkshopRat(
   for (let i = 0; i < noseVertices.count; i++) {
     const x = noseVertices.getX(i), y = noseVertices.getY(i);
     noseUV.setXY(i, (403 + 14 * x) / 512, (15 + 9 * y) / 640);
-    noseVertices.setXYZ(i, x * (11.9 + y * 2.5), 8.2 + y * 8.1, 259.8 + noseVertices.getZ(i) * 6.6);
+    noseVertices.setXYZ(i, x * (13.8 + y * 2.5), 8.2 + y * 9.7, 259.8 + noseVertices.getZ(i) * 6.6);
   }
   nose.computeVertexNormals();
   head.add(new THREE.Mesh(nose, photo));
   resources.push(nose);
   const muzzleLines: THREE.BufferGeometry[] = [];
-  const wires: THREE.BufferGeometry[] = [];
+  const wires: THREE.BufferGeometry[] = [], footClaws: THREE.BufferGeometry[] = [];
   for (const side of [-1, 1]) {
     muzzleLines.push(new THREE.SphereGeometry(1, 8, 6).scale(2.4, 1.25, 1.2).translate(side * 5.5, 10, 264.9));
     muzzleLines.push(curved([V(0, 3, 264), V(side * 3, 1, 256), V(side * 9, 0, 250), V(side * 14, -1.5, 242)], 1, .16, 8, 5));
@@ -472,7 +503,7 @@ export function buildWorkshopRat(
             V(side * (x + 39), y + 6 + rise * .55, z + spread * .59),
             V(side * (x + 60 + 9 * Math.sin(i * 1.9)), y + rise, z + spread),
           ],
-          .51 + .08 * (i % 3),
+          .77 + .12 * (i % 3),
           0.08,
           9,
           4,
@@ -497,30 +528,33 @@ export function buildWorkshopRat(
     arm.add(new THREE.Mesh(foreleg, photo));
     resources.push(foreleg);
     if (side > 0) arm.rotation.z = 0.13;
-    const paw: THREE.BufferGeometry[] = [curved([V(side * -3, -70, 127), V(0, -68, 156), V(0, -63, 177)], 10, 0.64)];
+    const paw: THREE.BufferGeometry[] = [
+      curved([V(side * -3, -70, 127), V(0, -68, 156), V(0, -63, 177)], 10, .75),
+      new THREE.SphereGeometry(1,12,7).scale(13,7.4,17).translate(0,-64,171),
+    ];
     const feet: THREE.BufferGeometry[] = [
-      curved([V(side * 83, 53, -55), V(side * 96, 16, -22), V(side * 105, 10, 49)], 14, 0.51),
+      curved([V(side * 83, 53, -55), V(side * 104, 19, -20), V(side * 107, 10, 50)], 15, .60),
+      new THREE.SphereGeometry(1,12,7).scale(19,9,29).translate(side*107,11,44),
     ];
     const nails: THREE.BufferGeometry[] = [];
     for (let toe = 0; toe < 4; toe++) {
-      const d = (toe - 1.5) * 5.2,
-        l = 23 - 2.8 * Math.abs(toe - 1.45);
-      paw.push(curved([V(d, -63, 169), V(d * 1.4, -61, 180), V(d * 1.8, -68, 177 + l)], 2.8, 0.29, 7, 5));
-      feet.push(
-        curved(
-          [V(side * 105 + d, 10, 36), V(side * 105 + d * 1.4, 7, 56), V(side * 105 + d * 2.2, 6, 56 + l)],
-          3.2,
-          0.35,
-          8,
-          5,
-        ),
-      );
-      nails.push(curved([V(d * 1.8, -68, 177 + l), V(d * 1.8, -70, 180 + l)], 1.45, 0.1, 3, 4));
+      const d=(toe-1.5)*6.8, l=24-4*Math.abs(toe-1.5);
+      const tip = V(d*1.87,-71+Math.abs(d)*.3,177+l);
+      paw.push(curved([V(d,-63,169),V(d*1.35,-59,183),V(d*1.59,-63,191),tip],3.74,.64,9,6));
+      nails.push(curved([tip,tip.clone().add(V(0,-2,3)),tip.clone().add(V(0,-5,4.5))],2,.09,4,5));
+    }
+    for (let toe = 0; toe < 5; toe++) {
+      const d=(toe-2)*7, l=43-2*Math.pow(toe-2.25,2);
+      const end=V(side*(107+d*2.6),5,55+l);
+      feet.push(curved([V(side*(107+d*.72),11,44),V(side*(107+d*1.38),9,64),
+        V(side*(107+d*2),11,68+l*.32),end],4.6,.65,8,6));
+      footClaws.push(curved([end,end.clone().add(V(side*d*.09,-.2,4)),end.clone().add(V(side*d*.2,-3,7))],2.6,.1,4,5));
     }
     merge(body, skin, feet);
     merge(arm, skin, paw);
     merge(arm, claw, nails);
   }
+  merge(body, claw, footClaws);
   merge(head, crease, muzzleLines);
   merge(head, whiskers, wires);
   return { rat, head, paws, ears, setBlink, tail };

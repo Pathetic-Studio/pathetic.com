@@ -13,7 +13,7 @@ const originalLoad = GLTFLoader.prototype.loadAsync, originalRandom = Math.rando
 const started = performance.now(), resources = [];
 try {
   await fs.symlink(path.join(root, 'node_modules'), path.join(temporary, 'node_modules'), 'dir');
-  for (const name of ['pigeon-flyby', 'landscape-contact', 'outdoor-material', 'landscape', 'sky', 'meadow-grass', 'meadow-flowers', 'vegetation-influence']) {
+  for (const name of ['pigeon-plumage', 'pigeon-flyby', 'landscape-contact', 'outdoor-material', 'landscape', 'sky', 'meadow-grass', 'meadow-flowers', 'vegetation-influence']) {
     const source = await fs.readFile(path.join(root, 'components/jobs/breakout', `${name}.ts`), 'utf8');
     const output = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2020 } }).outputText.replace(/from "\.\/([^"]+)"/g, 'from "./$1.mjs"');
     await fs.writeFile(path.join(temporary, `${name}.mjs`), output);
@@ -114,6 +114,9 @@ try {
   mixer.clipAction(standalone.animations.find(clip => clip.name === 'Dead')).setEffectiveWeight(1).play(); mixer.setTime(0);
   standalone.scene.updateMatrixWorld(true);
   let referenceMesh; standalone.scene.traverse(object => { if (object instanceof THREE.Mesh && !referenceMesh) referenceMesh = object; });
+  const {shapePigeon} = await import(pathToFileURL(path.join(temporary, 'pigeon-plumage.mjs')));
+  shapePigeon(referenceMesh.geometry);
+  assert(deadGeometry.hasAttribute('plumage'), 'Folded birds retain their bind-space feather markings');
   const normalize = bird.root.children[0].matrix.clone();
   const baked = deadGeometry.getAttribute('position'), expected = new THREE.Vector3(), actual = new THREE.Vector3();
   for (let index = 0; index < baked.count; index++) {

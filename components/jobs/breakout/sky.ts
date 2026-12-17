@@ -75,6 +75,7 @@ export function createSky(scene: THREE.Object3D, resources: Resource[], compact 
     resources.push(map);
     texture.value = map;
     loaded.value = 1;
+    return map;
   });
   return { ready, update(seconds: number, visible = true) { time.value = seconds; sky.visible = visible; } };
 }

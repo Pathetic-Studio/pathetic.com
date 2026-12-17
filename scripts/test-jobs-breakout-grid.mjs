@@ -330,7 +330,7 @@ try {
     player: new THREE.Vector3(), parallax: new THREE.Vector2(), held: new THREE.Group(), tools: [],
     hammer: { setActive() {}, reset() {} }, keys: new Set(), movement: new THREE.Vector2(),
     radioSound: { currentTime: 12 }, pauseRadio() {}, resumeSceneMedia() { this.roomAudioEntries = (this.roomAudioEntries || 0) + 1; },
-    impactAudio: { quiet() {} }, hideRadioStar() {}, stopFiring() {},
+    impactAudio: { quiet() {} }, hideRadioStar() {}, resetCeilingDrops() {}, stopFiring() {},
     look() {}, emit() {}, beginToolDrop() {}, scheduleDeskItems() {},
   });
   instance.setJobFilter('Production'); instance.hoveredStar = instance.stars[1]; advance(instance, 1 / 60);

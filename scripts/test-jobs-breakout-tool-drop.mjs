@@ -35,7 +35,7 @@ async function loadGeometryModel(relativePath) {
 
 try {
   await fs.symlink(path.join(root, 'node_modules'), path.join(temporary, 'node_modules'), 'dir');
-  for (const name of ['fracture-geometry', 'wall-fracture', 'office-finish', 'destruction', 'office-props', 'copier-print-run', 'printer-pizza', 'office-equipment', 'stereo-waves', 'weapon-options', 'weapons', 'tool-landing']) {
+  for (const name of ['fracture-geometry', 'wall-fracture', 'office-finish', 'destruction', 'office-files', 'office-props', 'copier-print-run', 'printer-pizza', 'office-equipment', 'stereo-waves', 'weapon-options', 'grip-badge', 'weapons', 'tool-landing']) {
     const source = await fs.readFile(path.join(root, 'components/jobs/breakout', `${name}.ts`), 'utf8');
     const output = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2020 } }).outputText.replace(/from "\.\/([^"]+)"/g, 'from "./$1.mjs"');
     await fs.writeFile(path.join(temporary, `${name}.mjs`), output);
@@ -44,7 +44,7 @@ try {
   const { loadOfficeProps } = await import(pathToFileURL(path.join(temporary, 'office-props.mjs')));
   const { OfficeEquipment } = await import(pathToFileURL(path.join(temporary, 'office-equipment.mjs')));
   const { findToolLanding } = await import(pathToFileURL(path.join(temporary, 'tool-landing.mjs')));
-  const { fitPortfolioPistol, createWeapon, hammerColliderParts } = await import(pathToFileURL(path.join(temporary, 'weapons.mjs')));
+  const { fitPortfolioPistol, createWeapon, getGripDropNdc, hammerColliderParts } = await import(pathToFileURL(path.join(temporary, 'weapons.mjs')));
   const gun = await loadGeometryModel('public/models/jobs-breakout/pistol.glb');
   const hammer = await loadGeometryModel('public/models/jobs-breakout/workshop-claw-hammer.glb');
   const computer = await loadGeometryModel('public/desktop-flow/stack-toy/computer.glb');
@@ -67,17 +67,47 @@ try {
     for (const [index, id] of ['pistol', 'hammer'].entries()) {
       const group = new THREE.Group();
       const art = createWeapon(id, resources, id === 'pistol' ? fitPortfolioPistol(gun, resources) : hammer);
+      if (id === 'pistol') {
+        const view = new THREE.PerspectiveCamera(compact ? 78 : 62, compact ? 393 / 852 : 16 / 9, .03, 10);
+        const pose = new THREE.Group();
+        const halfHeight = .72 / view.projectionMatrix.elements[5];
+        pose.position.set(0, -.14 - halfHeight * getGripDropNdc(id, compact, compact), -.72);
+        pose.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, -1), new THREE.Vector3(0, 0, -4).sub(pose.position).normalize());
+        pose.add(art);
+        art.scale.setScalar(1.06);
+        pose.updateMatrixWorld();
+        let top = -Infinity;
+        const p = new THREE.Vector3();
+        art.traverse(mesh => {
+          if (!mesh.isMesh) return;
+          const vertex = mesh.geometry.attributes.position;
+          for (let i = 0; i < vertex.count; i++) {
+            top = Math.max(top, p.fromBufferAttribute(vertex, i).applyMatrix4(mesh.matrixWorld).project(view).y);
+          }
+        });
+        const fromTop = (1 - top) / 2;
+        assert(fromTop > .56 && fromTop < .72, `Pistol must clear the screen centre and remain visible, got ${fromTop}`);
+        pose.remove(art);
+      }
       art.rotation.order = 'YXZ';
-      art.rotation.set(id === 'hammer' ? Math.PI / 2 : 0, id === 'hammer' ? .08 : Math.PI / 2 + .15, id === 'hammer' ? 0 : .4);
-      art.scale.setScalar(id === 'pistol' ? 1.2 : .78);
+      art.rotation.set(id === 'hammer' ? Math.PI / 2 : 0, id === 'hammer' ? .08 : Math.PI / 2 - .18, id === 'hammer' ? 0 : -Math.PI / 2);
+      art.scale.setScalar(id === 'pistol' ? 1.06 : .78);
       bounds.setFromObject(art);
       art.position.x -= (bounds.min.x + bounds.max.x) / 2;
       art.position.y -= bounds.min.y;
       art.position.z -= (bounds.min.z + bounds.max.z) / 2;
       // The old pistol x=.86 intersected the real monitor collider by 118mm.
-      const [x, z] = (compact ? [[1.10, -2.12], [-.86, -2.12]] : [[1.10, -2.12], [-1.58, -.45]])[index];
+      const [x, z] = (compact ? [[1.08, -1.90], [-.86, -2.12]] : [[1.08, -1.90], [-1.58, -.45]])[index];
       group.position.set(x, layout.tableY + .025, z); group.add(art); scene.add(group);
       art.updateWorldMatrix(true, true); bounds.setFromObject(art); bounds.getSize(size);
+      if (id === "pistol") {
+        assert(size.y < .10 && size.z > .39, "Pistol lies flat on its side");
+        const badge = art.getObjectByName("Pathetic grip badge");
+        assert(badge, "The fitted pistol carries the round badge");
+        const coin = new THREE.Box3().setFromObject(badge);
+        assert(coin.min.y > bounds.min.y && coin.max.y < bounds.max.y,
+          "The grip badge cannot prop the pistol up off the desk");
+      }
       const center = group.worldToLocal(bounds.getCenter(new THREE.Vector3()));
       art.position.sub(center); group.position.add(center);
       const home = group.position.clone();

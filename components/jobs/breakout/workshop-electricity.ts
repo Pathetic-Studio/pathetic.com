@@ -39,7 +39,73 @@ const paths: Anchor[][] = [
   ],
 ];
 
-export function buildWorkshopElectricity(parent: THREE.Group, resources: Resource[]) {
+// A single continuous field across coat, moving eyelids, cap and tail. Evaluate
+// it in the actor's space so arcs stay connected when the CRT is thrown.
+function insideRat(rat: THREE.Group) {
+  const inverse = { value: new THREE.Matrix4() };
+  const zap = { value: new THREE.Vector2(-1, 0) };
+  const wired = new Set<THREE.Material>();
+  rat.traverse(object => {
+    if (!(object instanceof THREE.Mesh) || wired.has(object.material)) return;
+    const mat: THREE.Material = object.material;
+    wired.add(mat);
+    const compile = mat.onBeforeCompile, key = mat.customProgramCacheKey();
+    mat.customProgramCacheKey = () => key + "/rat-current";
+    mat.onBeforeCompile = (shader,renderer) => {
+      compile.call(mat,shader,renderer);
+      shader.uniforms.zapClock = zap;
+      shader.uniforms.ratInverse = inverse;
+      shader.vertexShader = "uniform mat4 ratInverse; varying vec3 sparkAt;\n"+shader.vertexShader.replace(
+        "#include <project_vertex>", "#include <project_vertex>\nsparkAt=(ratInverse*modelMatrix*vec4(transformed,1.)).xyz;");
+      shader.fragmentShader = `
+        uniform vec2 zapClock; varying vec3 sparkAt;
+        float jag(float y){
+          float i=floor(y);
+          vec2 h=fract(53.12*fract((i+vec2(0.,1.))*.1031));
+          return mix(h.x,h.y,fract(y))-.5;
+        }
+        float charge(vec2 p,float tick){
+          float axis=p.y+tick*.146;
+          float path=p.x+.089*jag(axis*20.)+.036*jag(axis*53.)+.013*jag(axis*126.);
+          float branch=abs(fract(axis*7.)-.5);
+          float fork=abs(path-.134*branch-.018*jag(axis*73.));
+          return min(abs(path),fork+.012*branch);
+        }
+      ` + shader.fragmentShader.replace("#include <opaque_fragment>", `
+        if(zapClock.x>=0.){
+          float t=zapClock.x, intensity=zapClock.y;
+          float tick=floor(t*19.*intensity);
+          vec2 xy=vec2(sparkAt.z+.30*sparkAt.x,sparkAt.y);
+          float d=charge(vec2(xy.x+.095-.52*xy.y,xy.y),tick);
+          d=min(d,charge(vec2(xy.x+.037+.25*xy.y,xy.y),tick+3.));
+          d=min(d,charge(vec2(xy.y-.335-.36*xy.x,xy.x),tick+7.));
+          float rim=.04*jag(xy.x*23.)+.063*jag(xy.x*8.)+.014*jag(xy.x*85.);
+          float sweep=(xy.y+rim+.06)-smoothstep(.122,.35,t)*.75;
+          if(sweep<0.)discard;
+          d=min(d,sweep*.27);
+          float aa=clamp(fwidth(xy.y)*.6,.0006,.006);
+          float filament=1.-smoothstep(.0005,.00145+aa,d);
+          float glow=exp(-d*105.);
+          vec3 arc=vec3(.045,.065,.92)*glow+vec3(.48,.78,1.7)*exp(-d*215.)
+                   +vec3(.8,.8,.9)*filament;
+          float field=.15+.52*smoothstep(.035,.15,t);
+          vec3 shadow=outgoingLight*(1.-field)+field*vec3(.025,.017,.21);
+          outgoingLight=mix(outgoingLight,shadow+arc*1.32,smoothstep(0.,.046,t)*intensity);
+        }
+        #include <opaque_fragment>`);
+    };
+  });
+  return (time:number,reduced:boolean) => {
+    zap.value.set(time,reduced?.4:1);
+    if(time>=0 && time<.36){
+      rat.updateWorldMatrix(true,false);
+      inverse.value.copy(rat.matrixWorld).invert();
+    }
+  };
+}
+
+export function buildWorkshopElectricity(parent: THREE.Group, resources: Resource[], rat: THREE.Group) {
+  const energize = insideRat(rat);
   const root = new THREE.Group();
   root.name = "Electrical discharge";
   root.visible = false;
@@ -63,8 +129,8 @@ export function buildWorkshopElectricity(parent: THREE.Group, resources: Resourc
       edge: number[] = [],
       indices: number[] = [];
     paths.forEach((path, k) => {
-      let count = 0,
-        start = pos.length / 3;
+      const start = pos.length / 3;
+      let count = 0;
       for (let i = 0; i < path.length - 1; i++) {
         const from = new THREE.Vector3(...path[i]),
           to = new THREE.Vector3(...path[i + 1]);
@@ -123,6 +189,7 @@ export function buildWorkshopElectricity(parent: THREE.Group, resources: Resourc
   root.add(bounce);
   resources.push(ink, bloom, texture);
   return (time: number, reduced: boolean) => {
+    energize(time,reduced);
     root.visible = time >= 0 && time < .55;
     if (!root.visible) return;
     const envelope = THREE.MathUtils.smoothstep(time, 0, .11) * (1 - THREE.MathUtils.smoothstep(time, .25, .55));

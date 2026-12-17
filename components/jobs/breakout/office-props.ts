@@ -5,11 +5,14 @@ import type { OfficeMaterial } from "./office-impact-audio";
 import { applyOfficeFinish } from "./office-finish";
 import type { Resource } from "./weapons";
 
+import { addDeskLabels, archives, OfficeArchives, type DeskJob } from "./office-files";
+
 const LEGALLY_GLOBAL_NOTE = 7;
 const CALL_SHEET = 8;
 
 /** The original cubicle silhouette rebuilt as light, individually breakable panels. */
-export function loadOfficeProps(scene: THREE.Scene, physics: OfficeDestruction, resources: Resource[], compact: boolean) {
+export function loadOfficeProps(scene: THREE.Scene, physics: OfficeDestruction, resources: Resource[], compact: boolean, jobs: DeskJob[] = []) {
+  const files = new OfficeArchives(scene, resources);
   const images = new THREE.LoadingManager();
   const ready = typeof document === "undefined" ? Promise.resolve() : new Promise<void>(resolve => { images.onLoad = resolve; });
   const desk = new THREE.Group(); desk.name = "Office desk"; scene.add(desk);
@@ -154,7 +157,7 @@ export function loadOfficeProps(scene: THREE.Scene, physics: OfficeDestruction, 
   const panelProxy = new THREE.MeshBasicMaterial({ visible: false });
   const printGeometry = new THREE.PlaneGeometry(1, 1);
   const printMaterial = new THREE.MeshStandardMaterial({ roughness: .93 });
-  loadOfficeMap(printMaterial, "office-print.webp", images, resources);
+  loadOfficeMap(printMaterial, "office-print.webp", images, resources, undefined, jobs);
   printMaterial.onBeforeCompile = shader => {
     shader.vertexShader = shader.vertexShader.replace("#include <common>", "#include <common>\nattribute vec4 printRect;")
       .replace("#include <uv_vertex>", `#include <uv_vertex>
@@ -186,9 +189,16 @@ export function loadOfficeProps(scene: THREE.Scene, physics: OfficeDestruction, 
     const pageHeight = .398, pageWidth = pageHeight * 596 / 842;
     bit(root, [.316, .003, .438], [0, -.031, 0], 0x768374);
     bit(root, [.056, .003, .021], [.09, -.031, -.213], 0x87937e);
-    for (let i = 0; i < 8; i++) {
-      const sheet = bit(root, [pageWidth + (i % 3) * .001, .0051, pageHeight], [Math.sin(i * 2.3) * .002, -.026 + i * .0062, Math.cos(i * 1.7) * .0018], i % 2 ? 0xe6e2d7 : 0xeeeade);
-      sheet.rotation.y = Math.sin(i * 1.4) * .012;
+    // Canted reams under a fan of individual loose sheets. Vary the stock
+    // at the exposed edges without leaving air gaps between the layers.
+    let edge = -.0295;
+    for (let i = 0; i < 19; i++) {
+      const thickness = i < 9 ? .0048 : .00088;
+      const sheet = bit(root, [pageWidth, thickness, pageHeight],
+        [Math.sin(i*2.3)*.004, edge + thickness/2, Math.cos(i*1.7)*.004 + i*.00045],
+        [0xdfdcd3,0xf1eee6,0xd1cfc6,0xebe9e1][i%4]);
+      sheet.rotation.y = Math.sin(i*1.4)*.023 + (i-11)*.003;
+      edge += thickness;
     }
     const page = new THREE.Group(); page.position.set(.003, .023, -.001); page.rotation.y = -.023; root.add(page);
     page.name = "You're On Mute call sheet";
@@ -199,13 +209,15 @@ export function loadOfficeProps(scene: THREE.Scene, physics: OfficeDestruction, 
     bit(page, [.018, .0018, .002], [.109, .002, -.176], 0xa6aaa5);
     bit(page, [.012, .0018, .002], [.112, .002, -.140], 0xa6aaa5);
   });
-  const fileTitles = ["Project Manager", "Creative Strategist", "Designer"];
+
   for (const [index, color] of [0x69776e, 0x74777c, 0x967d70].entries()) {
     const height = [.414, .426, .406][index];
     const x = -1.58 + (index - 1) * .115, z = -2.22 + [0, -.004, .006][index];
-    officeObject(fileTitles[index] + " binder", x, z, [.049, height / 2 + .001, .146], .23, binder => {
+    const cover = new THREE.Group(); cover.position.set(0,-height/2,.128);
+    const {body} = officeObject(archives[index] + " binder", x, z, [.049, height / 2 + .001, .146], .23, binder => {
       binder.rotation.z = [-.009, .004, -.006][index];
       for (const x of [-.0455, .0455]) bit(binder, [.004, height, .278], [x, 0, 0], color);
+      binder.add(cover);
       bit(binder, [.095, height, .013], [0, 0, .134], color);
       bit(binder, [.079, height - .022, .252], [0, 0, -.004], 0xdedccf);
       // Page ends are inset from the covers, visible across the top and back.
@@ -219,23 +231,30 @@ export function loadOfficeProps(scene: THREE.Scene, physics: OfficeDestruction, 
       bit(binder, [.03, .03, .002], [0, -.135, .1425], 0xaeb2a7, true);
       bit(binder, [.021, .021, .001], [0, -.135, .144], 0x292f2a, true);
       bit(binder, [.086, .006, .0015], [0, -height / 2 + .006, .142], 0xb0b4a9);
+      for (const detail of [...binder.children]) {
+        if (detail.position.z < .13) continue;
+        cover.add(detail); detail.position.sub(cover.position);
+      }
     });
+    files.register(physics,body,cover);
   }
   const phoneArt = new THREE.Group();
   addCrackedIPhone(phoneArt, resources, images);
   const heldPhone = phoneArt.clone(true);
   heldPhone.rotation.set(1.10, -.13, -.09, "YXZ");
   const phone = officeObject("Office desk phone", -1.24, compact ? -.89 : .38, [.118, .016, .227], .22, root => root.add(phoneArt), "metal");
-  for (const [i, color] of [0xa99e83, 0xabb8ad, 0xc2a782].entries()) {
-    const x = -1.72 + (i - 1) * .02, z = .47 + (i - 1) * .018;
-    officeObject(fileTitles[i] + " folder", x, z, [.265, .012, .206], .12, folder => {
-      folder.position.y += i * .024; folder.rotation.y = (i - 1) * .075;
+  jobs.forEach(({ title }, i) => {
+    const color = [0xd3b482, 0x9bb8ae, 0xb8adce][i % 3];
+    const fan = (i - (jobs.length - 1) / 2) / Math.max(1, jobs.length-1);
+    officeObject(title + " folder", -1.72 + fan * .028, .43 + fan*.264, [.265, .012, .206], .12, folder => {
+      folder.position.y += i * .024; folder.rotation.y = fan * .16;
       bit(folder, [.51, .016, .344], [0, 0, 0], 0xe7e3d8);
       bit(folder, [.528, .003, .36], [0, .009, 0], color);
-      bit(folder, [.175, .003, .04], [i * .09 - .095, .009, -.185], color);
-      print(folder, i + 1, .24, .186, -.075, .0115, .01).rotation.x = -Math.PI / 2;
+      bit(folder, [.175, .003, .04], [fan*.326, .009, -.185], color);
+      print(folder, CALL_SHEET + 1 + i, .31, .155, -.066, .0115, -.038).rotation.x = -Math.PI / 2;
+      print(folder, CALL_SHEET + 1 + i, .144, .051, fan*.326, .0115, -.178).rotation.x = -Math.PI/2;
     });
-  }
+  });
   const note = (parent: THREE.Mesh, x: number, y: number, color: number, tile?: number) => {
     const paper = new THREE.Group(); paper.position.set(x, y, .056); paper.rotation.z = Math.sin(x * 13 + y) * .075;
     paper.name = tile === 0 ? "Shark doodle Post-it" : tile === LEGALLY_GLOBAL_NOTE ? "Legally Global doodle Post-it" : "Post-it";
@@ -303,8 +322,13 @@ export function loadOfficeProps(scene: THREE.Scene, physics: OfficeDestruction, 
           mesh.setMatrixAt(count, instanceMatrix); entry.lastMatrix.copy(instanceMatrix); changed = true;
         }
         if (printRects && entry.tile !== undefined && entry.slot !== count) {
-          if (entry.tile === CALL_SHEET) printRects.setXYZW(count, .5, 0, .5, 1);
-          else printRects.setXYZW(count, (entry.tile % 2) / 4, (3 - Math.floor(entry.tile / 2)) / 4, .25, .25);
+          const tile = entry.tile, height = Math.max(1024,256*(jobs.length+1));
+          const region = (x:number,y:number,w:number,h:number) =>
+            printRects.setXYZW(count,x/1536,1-(y+h)/height,w/1536,h/height);
+          if (tile === CALL_SHEET) region(512,0,512,1024);
+          else if (tile > CALL_SHEET) region(1024,(tile-CALL_SHEET)*256,512,256);
+          else if (tile >= 1 && tile <= 3) region(1024+(tile-1)*160,0,160,256);
+          else region(tile%2*256,Math.floor(tile/2)*256,256,256);
           printRects.needsUpdate = true;
         }
         if (entry.color && entry.slot !== count) { mesh.setColorAt(count, entry.color); colorsChanged = true; }
@@ -329,11 +353,11 @@ export function loadOfficeProps(scene: THREE.Scene, physics: OfficeDestruction, 
     wasMoving = moving; lastDamage = physics.broken;
   };
   updateDecorations();
-  return { ready, layout, updateDecorations, phone: { ...phone, held: heldPhone } };
+  return { ready, layout, files, updateDecorations, phone: { ...phone, held: heldPhone } };
 }
 
 function loadOfficeMap(material: THREE.MeshStandardMaterial | THREE.MeshBasicMaterial, filename: string,
-  manager: THREE.LoadingManager, resources: Resource[], base = [0xe8, 0xe5, 0xd8]) {
+  manager: THREE.LoadingManager, resources: Resource[], base = [0xe8, 0xe5, 0xd8], jobs?: DeskJob[]) {
   // The first frame can reach the GPU before the image arrives. Its 1px
   // allocation cannot be resized, so swap maps while keeping the shader warm.
   const placeholder = new THREE.DataTexture(new Uint8Array([...base, 255]), 1, 1);
@@ -343,7 +367,10 @@ function loadOfficeMap(material: THREE.MeshStandardMaterial | THREE.MeshBasicMat
   resources.push(placeholder);
   if (typeof document === "undefined") return;
   const texture = new THREE.TextureLoader(manager).load("/images/jobs-breakout/" + filename, loaded => {
-    material.map = loaded;
+    if (jobs) {
+      material.map = addDeskLabels(loaded, jobs);
+      resources.push(material.map); loaded.dispose();
+    } else material.map = loaded;
     placeholder.dispose();
   });
   texture.colorSpace = THREE.SRGBColorSpace;

@@ -253,12 +253,13 @@ function buildMeadow(root: THREE.Group, resources: Resource[], compact: boolean,
     texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
     texture.anisotropy = compact ? 4 : 8;
     uniform.value = track(texture);
+    return texture;
   });
-  const turfReady = Promise.all([
+  const turfReady = [
     loadTurf("/images/jobs-breakout/meadow-grass-color.webp", turf, true),
     loadTurf("/images/jobs-breakout/meadow-grass-normal.webp", turfNormal, false),
     loadTurf("/images/jobs-breakout/meadow-turf.webp", leafBed, true),
-  ]);
+  ];
   const terrain = createTerrainSurface(compact);
   const geometry = track(terrain.geometry);
   const material = track(new THREE.MeshLambertMaterial());
@@ -306,7 +307,10 @@ function buildMeadow(root: THREE.Group, resources: Resource[], compact: boolean,
   const grass = createMeadowGrass(root, resources, compact, terrain.heightAt, influence.uniforms);
   const flowers = createMeadowFlowers(root, resources, compact, terrain.heightAt, influence.uniforms);
   return {
-    ready: Promise.all([sky.ready, turfReady]).catch(error => { if (!disposed) console.warn("Could not load a meadow texture", error); }),
+    ready: Promise.all([sky.ready, ...turfReady]).catch(error => {
+      if (!disposed) console.warn("Could not load a meadow texture", error);
+      return [];
+    }),
     update(t: number, visible = true, pointer: THREE.Ray | null = null, dt = 1 / 60, pointerRevision = 0, previousPointerRay: THREE.Ray | null = null, distantView = false) {
       time.value = t;
       ground.visible = visible;

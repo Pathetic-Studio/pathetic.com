@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { ConvexHull } from "three/examples/jsm/math/ConvexHull.js";
-import { useOutdoorLighting } from "./outdoor-material";
+import { shapePigeon, pigeonLight } from "./pigeon-plumage";
 import { LandscapeContactSolver, type LandscapeContactBody } from "./landscape-contact";
 import type { Resource } from "./weapons";
 
@@ -115,14 +115,15 @@ export class PigeonFlyby {
       const owned = new Set<Resource>();
       gltf.scene.traverse(object => {
         if (!(object instanceof THREE.Mesh)) return;
+        if (object instanceof THREE.SkinnedMesh) shapePigeon(object.geometry);
         owned.add(object.geometry); object.castShadow = false; object.receiveShadow = false;
         if (object instanceof THREE.SkinnedMesh) { owned.add(object.skeleton); object.frustumCulled = false; }
         for (const material of Array.isArray(object.material) ? object.material : [object.material]) {
           owned.add(material);
           if (material instanceof THREE.MeshStandardMaterial) {
-            material.roughness = .88; material.metalness = 0; material.envMapIntensity = .2;
-            material.onBeforeCompile = useOutdoorLighting;
-            material.customProgramCacheKey = () => "pigeon-daylight-v1";
+            material.roughness = .73; material.metalness = 0; material.envMapIntensity = .2;
+            material.onBeforeCompile = pigeonLight;
+            material.customProgramCacheKey = () => "pigeon-daylight-v2";
           }
           for (const value of Object.values(material)) if (value instanceof THREE.Texture) {
             owned.add(value); if (!this.disposed) this.renderer.initTexture(value);

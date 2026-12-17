@@ -62,7 +62,7 @@ const makeState = (compact, reducedMotion) => ({
   phase: 'office', time: 0, landscapeArrival: -1, escapeStart: 0,
   escapePath: null, escapeQuaternion: new THREE.Quaternion(), stars: [], tools: [], effects: [],
   equipment: { reset: noop }, radioSound: { currentTime: 0 }, resumeSceneMedia: noop, pauseOfficeMedia: noop, pauseRadio: noop,
-  impactAudio: { quiet: noop, starBeam(on) { this.sounding = on; } }, hideRadioStar: noop,
+  impactAudio: { quiet: noop, starBeam(on) { this.sounding = on; } }, hideRadioStar: noop, resetCeilingDrops: noop,
   stopFiring: new Function(member('stopFiring').initializer.body.getText(ast)),
   starBeam: { active: false, pulses: 0, stop() { this.active = false; }, reset() { this.pulses = 0; } },
   physics: { reset: noop, openExit: noop, clearWallDebris: noop, blockedAt: () => false },

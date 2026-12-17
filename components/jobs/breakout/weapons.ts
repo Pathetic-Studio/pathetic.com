@@ -1,6 +1,7 @@
 import * as THREE from "three";
+import { badgeOcclusion, gripBadge } from "./grip-badge";
 
-export { MEME_PHONE, ICED_LATTE, WEAPONS, type WeaponId } from "./weapon-options";
+export { getGripDropNdc, MEME_PHONE, ICED_LATTE, WEAPONS, type WeaponId } from "./weapon-options";
 export type MeleeTool = "hammer" | "bat";
 export type Resource = { dispose(): void };
 
@@ -83,6 +84,55 @@ export function hammerColliderParts(art: THREE.Object3D) {
   return [head, handle].filter(part => !part.isEmpty());
 }
 
+// The baked colour map supplies scratches, stamping and grip checkering. Tint
+// the metal and grip independently, keeping one draw and one map for all finishes.
+export const pistolFinishes = {
+  black: { steel: 0x303339, grip: 0x272629, polish: .43 },
+  nickel: { steel: 0xc8cdd5, grip: 0x6f3220, polish: .28 },
+  ultraviolet: { steel: 0x8d63dc, grip: 0x201d35, polish: .34 },
+} as const;
+
+export function finishPistol(material: THREE.MeshStandardMaterial, finish: keyof typeof pistolFinishes = "black") {
+  const { steel, grip, polish } = pistolFinishes[finish];
+  material.name = "Brushed " + finish;
+  material.roughness = polish;
+  material.metalness = .57;
+  material.customProgramCacheKey = () => "pistol-brushed";
+  material.onBeforeCompile = shader => {
+    shader.uniforms.steelColor = { value: new THREE.Color(steel) };
+    shader.uniforms.gripColor = { value: new THREE.Color(grip) };
+    shader.vertexShader = "varying vec3 vStock;\n" + shader.vertexShader.replace(
+      "#include <begin_vertex>", "#include <begin_vertex>\nvStock=position;");
+    shader.fragmentShader = "varying vec3 vStock; uniform vec3 steelColor, gripColor;\n" + shader.fragmentShader.replace(
+      "#include <map_fragment>", `#include <map_fragment>
+      vec3 ink = diffuseColor.rgb;
+      float wood = smoothstep(.13,.37, (ink.r - ink.b) / (.013 + ink.r));
+      float value = dot(ink, vec3(.28,.60,.12));
+      // Replace the painted grip screw under the emblem with uninterrupted stock.
+      vec2 badge = vec2((vStock.x-.204)*sign(vStock.z),vStock.y+.108);
+      float inset = (1.-smoothstep(.038,.047,length(badge))) * smoothstep(.018,.026,abs(vStock.z));
+      wood = mix(wood,1.,inset);
+      value = mix(value,.109,inset);
+      vec2 grainUV = vMapUv * vec2(290.,1780.);
+      float grain = fract(52.982 * fract(dot(floor(grainUV),vec2(.06711,.00584))))-.5;
+      grain *= 1.-smoothstep(.65,2.5,length(fwidth(grainUV)));
+      vec3 coat = mix(steelColor, gripColor, wood);
+      float proof = smoothstep(.26,.65,value);
+      diffuseColor.rgb = coat * mix(.2+value*4.4,.24+value*9.,wood) * (1.+grain*.22)
+                       + vec3(proof*.30);
+      `).replace("#include <roughnessmap_fragment>", `#include <roughnessmap_fragment>
+      roughnessFactor = mix(roughnessFactor + grain*.11, .68, wood);`).replace(
+      "#include <metalnessmap_fragment>", `#include <metalnessmap_fragment>
+      metalnessFactor *= 1. - wood;`).replace("#include <aomap_fragment>", `
+      #ifdef USE_AOMAP
+        float contact = texture2D(aoMap, badge/.12+.5).r;
+        reflectedLight.directDiffuse *= contact;
+        reflectedLight.indirectDiffuse *= contact;
+        reflectedLight.indirectSpecular *= contact;
+      #endif`);
+  };
+}
+
 export function fitPortfolioPistol(source: THREE.Group, resources: Resource[]) {
   // Bake the same static/skinned model pose used by the portfolio's FPS mode.
   const content = new THREE.Group(), vertex = new THREE.Vector3();
@@ -98,11 +148,23 @@ export function fitPortfolioPistol(source: THREE.Group, resources: Resource[]) {
       }
       geometry.deleteAttribute("skinIndex"); geometry.deleteAttribute("skinWeight"); geometry.computeVertexNormals();
     }
-    const mesh = new THREE.Mesh(geometry, child.material); mesh.applyMatrix4(child.matrixWorld); mesh.castShadow = true; content.add(mesh);
+    // Bake to the pistol's axes before measuring. Transforming the loose
+    // skin bounds by the bone rotation inflated the collider and offset the grip.
+    geometry.applyMatrix4(child.matrixWorld);
+    geometry.computeBoundingBox(); geometry.computeBoundingSphere();
+    if (child.material instanceof THREE.MeshStandardMaterial && child.material.map) {
+      if (typeof document !== "undefined") child.material.aoMap = badgeOcclusion(resources);
+      finishPistol(child.material);
+    }
+    const mesh = new THREE.Mesh(geometry, child.material); mesh.castShadow = true; content.add(mesh);
   });
   const bounds = new THREE.Box3().setFromObject(content);
   const size = bounds.getSize(new THREE.Vector3());
-  content.position.sub(bounds.getCenter(new THREE.Vector3()));
-  const result = new THREE.Group(); result.add(content); result.scale.setScalar(0.58 / Math.max(size.x, size.y, size.z));
-  return result;
+  const scale = .58 / Math.max(size.x, size.y, size.z);
+  const center = bounds.getCenter(new THREE.Vector3());
+  for (const part of content.children) {
+    if (part instanceof THREE.Mesh) part.geometry.translate(-center.x, -center.y, -center.z).scale(scale, scale, scale);
+  }
+  content.add(gripBadge(resources));
+  return content;
 }

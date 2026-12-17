@@ -6,12 +6,13 @@ import { OfficeDestruction, BREAKOUT_TARGET } from "./destruction";
 import { OfficeEquipment } from "./office-equipment";
 import { OfficeMonitor } from "./office-monitor";
 import { buildEnvironment, createStarGeometry, terrainHeight } from "./environment";
-import { createWeapon, fitPortfolioPistol, hammerColliderParts, WEAPONS, type MeleeTool, type Resource, type WeaponId } from "./weapons";
+import { createWeapon, fitPortfolioPistol, getGripDropNdc, hammerColliderParts, WEAPONS, type MeleeTool, type Resource, type WeaponId } from "./weapons";
 import { LANDSCAPE_ARRIVAL_Z, LANDSCAPE_STAR_Z, LANDSCAPE_EYE_HEIGHT } from "./landscape";
 import { CursorHammer } from "./melee";
 import { WeaponPickup } from "./weapon-pickup";
 import { StarBeam } from "./star-beam";
 import { PhoneMemes } from "./phone-memes";
+import { paperPlane, PlaneBlast } from "./paper-plane";
 import { PrinterPizza } from "./printer-pizza";
 import { CUP, LatteCup } from "./latte-cup";
 import { LatteEffects } from "./latte-effects";
@@ -36,7 +37,7 @@ export type Phase = "ready" | "office" | "escaping" | "landscape";
 export type JobLayout = "free" | "grid" | "overhead";
 export type BoardStage = "field" | "approaching" | "reading" | "leaving";
 const isMeleeTool = (id: WeaponId | null): id is MeleeTool => id === "hammer" || id === "bat";
-const isHiddenTool = (id: WeaponId): id is "star" | "pizza" => id === "star" || id === "pizza";
+const isHiddenTool = (id: WeaponId): id is "star" | "pizza" | "plane" => id === "star" || id === "pizza" || id === "plane";
 const FLAT_STAR_ROTATION = new THREE.Quaternion().setFromEuler(new THREE.Euler(-Math.PI / 2, 0, 0));
 export type BreakoutState = { phase: Phase; weapon: WeaponId | null; drawerMode: boolean; availableTools: WeaponId[]; destroyed: number; prompt: string; locked: boolean; boardStage: BoardStage };
 type Callbacks = { entry(): BoardLocation; ready(): void; openDrawer(): void; update(state: BreakoutState): void; job(job: JobsSceneJob): void; error(): void };
@@ -82,6 +83,14 @@ export class BreakoutEngine {
   private pickup = new WeaponPickup();
   private phoneMemes: PhoneMemes;
   private pizza?: PrinterPizza;
+  private glassesBody?: Body;
+  private ceilingFlights = new Map<Body, {
+    root: THREE.Object3D; from: THREE.Vector3; to: THREE.Vector3; elapsed: number; plane: boolean;
+  }>();
+  private ceilingVersion = 0;
+  private plane?: ReturnType<typeof paperPlane>;
+  private planeAvailable = false;
+  private planeBlast?: PlaneBlast;
   private radioStar?: DeskTool & { body: Body };
   private latte: LatteCup;
   private latteEffects: LatteEffects;
@@ -222,7 +231,7 @@ export class BreakoutEngine {
     }).catch(() => { /* The office fixtures still light the room if the reflection map is unavailable. */ });
     this.scene.environmentIntensity = .14;
     this.physics = new OfficeDestruction(this.scene, this.compact ? 48 : 80, this.impactAudio);
-    this.environment = buildEnvironment(this.scene, this.physics, this.resources, this.compact);
+    this.environment = buildEnvironment(this.scene, this.physics, this.resources, this.compact, this.jobs, this.ceilingDrop);
     this.deskModel = new MatrixDeskModel(this.environment.office.layout.tableY, this.resources, matrixCityView());
     this.resources.push(this.deskModel);
     this.scene.add(this.deskModel.root);
@@ -273,6 +282,93 @@ export class BreakoutEngine {
     this.pizza.reveal(position, rotation, velocity);
     this.emit();
   };
+
+  private ceilingDrop = (item: "glasses" | "plane" | "nest", origin: THREE.Vector3) => {
+    if (this.phase !== "office" || this.autoDemolition) return;
+    if (item === "nest") {
+      this.impactAudio.action("nest", origin);
+      return;
+    }
+    if (item === "glasses") {
+      void this.dropGlasses(origin);
+      return;
+    }
+    if (!this.plane) {
+      this.plane = paperPlane(this.scene, this.physics, this.resources);
+      const { root, body, hit, held } = this.plane;
+      this.tools.push({ id: "plane", root, body, hit, home: origin.clone(), height: 0.068, pickedUp: true });
+      this.toolModels.set("plane", held);
+    }
+    this.planeAvailable = true;
+    this.guideCeilingDrop(this.plane.body, origin, true);
+    this.emit();
+  };
+
+  private async dropGlasses(origin: THREE.Vector3) {
+    if (!this.glassesBody) {
+      const version = this.ceilingVersion;
+      const model = await new GLTFLoader().loadAsync("/models/jobs-breakout/glasses.glb").catch(() => null);
+      if (!model) return;
+      if (this.disposed || version !== this.ceilingVersion) {
+        this.disposeObject(model.scene);
+        return;
+      }
+      model.scene.name = "Pathetic glasses";
+      model.scene.traverse((child) => {
+        if (!(child instanceof THREE.Mesh)) return;
+        child.castShadow = child.receiveShadow = true;
+        this.resources.push(child.geometry, child.material);
+      });
+      this.scene.add(model.scene);
+      const half = new THREE.Box3().setFromObject(model.scene).getSize(new THREE.Vector3()).multiplyScalar(0.5);
+      this.glassesBody = this.physics.addProp(model.scene, half, 0.21, undefined, "metal");
+    }
+    this.guideCeilingDrop(this.glassesBody, origin, false);
+  }
+
+  // Give the tile debris a head start. Otherwise it can swat the reward
+  // behind the rear partition where it can never be reached from the desk.
+  private guideCeilingDrop(body: Body, from: THREE.Vector3, plane: boolean) {
+    const root = this.physics.props.find((p) => p.body === body)!.object;
+    this.physics.setPropEnabled(body, false);
+    const to = plane ? new THREE.Vector3(1.46, 1.84, -1.92) : new THREE.Vector3(-1.42, 1.98, -0.12);
+    root.visible = true;
+    root.position.copy(from);
+    this.ceilingFlights.set(body, { root, from, to, elapsed: 0, plane });
+  }
+
+  private updateCeilingDrops(dt: number) {
+    for (const [body, flight] of this.ceilingFlights) {
+      const { root, from, to, plane } = flight;
+      const t = Math.min(1, (flight.elapsed += dt) / (plane ? 1.08 : 0.74));
+      const arc = Math.sin(t * Math.PI);
+      root.position.lerpVectors(from, to, 1 - (1 - t) ** 1.4);
+      root.position.y = THREE.MathUtils.lerp(from.y, to.y, t * t);
+      root.position.x += (plane ? 0.62 : 0.27) * arc;
+      if (plane) root.rotation.set(0.22 + arc * 0.26, 2.48 + 0.9 * t, -0.52 * Math.sin(t * Math.PI * 2));
+      else root.rotation.set(0.16 + Math.PI * 2 * t, 0.36 * arc, -0.3 * arc);
+      if (t < 1) continue;
+      this.ceilingFlights.delete(body);
+      this.physics.releaseProp(
+        body,
+        root.position,
+        root.quaternion,
+        1,
+        new THREE.Vector3(0, plane ? -1.4 : -4.1, 0.16),
+      );
+      body.angularVelocity.set(plane ? 0.42 : 1.6, plane ? 0.2 : -0.3, 0);
+    }
+  }
+
+  private resetCeilingDrops() {
+    this.ceilingVersion++;
+    this.ceilingFlights.clear();
+    this.planeAvailable = false;
+    if (this.glassesBody) this.physics.setPropEnabled(this.glassesBody, false);
+    if (this.plane) this.physics.setPropEnabled(this.plane.body, false);
+    this.planeBlast?.reset();
+    this.environment.office.files.reset();
+  }
 
   private revealRadioStar = (position: THREE.Vector3, rotation: THREE.Quaternion, velocity: THREE.Vector3) => {
     this.breakRadio();
@@ -355,7 +451,7 @@ export class BreakoutEngine {
   private deskToolPosition(id: WeaponId) {
     // Keep the gun's whole collider clear of the CRT so its entry drop cannot
     // catch the monitor and kick sideways.
-    const placements = this.compact ? [[1.10, -2.12], [-.86, -2.12]] : [[1.10, -2.12], [-1.58, -.45]];
+    const placements = this.compact ? [[1.08, -1.90], [-.86, -2.12]] : [[1.08, -1.90], [-1.58, -.45]];
     const bat = this.compact ? [-1.22, -.42] : [-1.48, -1.02];
     const [x, z] = id === "bat" ? bat : placements[id === "hammer" ? 1 : 0];
     return new THREE.Vector3(x, this.environment.office.layout.tableY + .025, z);
@@ -370,8 +466,8 @@ export class BreakoutEngine {
   private layOnDesk(model: THREE.Group, id: WeaponId) {
     model.rotation.order = "YXZ";
     if (isMeleeTool(id)) model.rotation.set(Math.PI / 2, id === "bat" ? 1.31 : .08, 0);
-    else model.rotation.set(0, Math.PI / 2 + .15, id === "pistol" ? .4 : .9);
-    model.scale.setScalar(id === "pistol" ? 1.2 : id === "bat" ? 1 : .78);
+    else model.rotation.set(0, Math.PI / 2 - .18, -Math.PI / 2);
+    model.scale.setScalar(id === "pistol" ? 1.06 : id === "bat" ? 1 : .78);
     const bounds = new THREE.Box3().setFromObject(model);
     model.position.x -= (bounds.min.x + bounds.max.x) / 2;
     model.position.y -= bounds.min.y;
@@ -555,12 +651,38 @@ export class BreakoutEngine {
     }
   }
 
+  private whenIdle(task: () => void) {
+    const run = () => { if (!this.disposed) task(); };
+    if (typeof window.requestIdleCallback === "function") window.requestIdleCallback(run, { timeout: 650 });
+    else window.setTimeout(run, 32);
+  }
+
+  // Load one hidden surface at a time. Uploading all the grass maps together
+  // on the first wall hit cost more than a frame even after shader compilation.
+  private async prepareTextures(textures: Iterable<THREE.Texture | void>) {
+    for (const texture of textures) {
+      if (!texture || !(texture.image instanceof HTMLImageElement)) continue;
+      if (this.disposed || this.phase !== "office") return;
+      try {
+        await texture.image.decode();
+        await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
+        if (this.disposed || this.phase !== "office") return;
+        this.renderer.initTexture(texture);
+      } catch { /* The regular render path can still upload a late image. */ }
+    }
+  }
+
   private requestMeadow() {
     if (this.meadowRequested) return;
     this.meadowRequested = true;
-    const prepare = () => { if (!this.disposed) void this.environment.landscape.ready; };
-    if (typeof window.requestIdleCallback === "function") window.requestIdleCallback(prepare, { timeout: 650 });
-    else window.setTimeout(prepare, 64);
+    this.whenIdle(() => {
+      const landscape = this.environment.landscape;
+      void landscape.ready.then(textures => {
+        if (this.disposed || this.phase !== "office" || this.physics.exteriorOpen) return;
+        void this.compileScene(landscape.root, this.camera, this.scene);
+        void this.prepareTextures(textures);
+      });
+    });
   }
 
   private async streamDeskItems() {
@@ -580,6 +702,19 @@ export class BreakoutEngine {
       this.loadComputer().then(() => {
         if (this.disposed || !this.computer) return;
         this.queueDrop(this.computer.body, this.computer.home);
+        // Direct entry streams the CRT after the room warmup. Compile the hidden
+        // workshop during idle time so the first glass impact doesn't stall.
+        this.whenIdle(() => {
+          if (this.phase !== "office" || !this.computer || this.computer.broken) return;
+          const mount = this.environment.computerMount;
+          void this.compileScene(mount, this.camera, this.scene);
+          if (this.computer.glassShard) void this.compileScene(this.computer.glassShard, this.camera, this.scene);
+          const maps = new Set<THREE.Texture>();
+          mount.traverse(child => {
+            if (child instanceof THREE.Mesh && child.material.map) maps.add(child.material.map);
+          });
+          void this.prepareTextures(maps);
+        });
         if (this.phase === "office" && !this.autoDemolition && !this.paused && !document.hidden) this.computer.play();
       }).catch(error => console.warn("Could not load the office monitor", error)),
       this.deskModel.ready.then(loaded => {
@@ -1319,10 +1454,12 @@ export class BreakoutEngine {
     if (id === "latte" && this.latte.spent) return;
     if (id === "pizza" && (!this.pizza?.available || this.pizza.spent)) return;
     if (id === "star" && !this.starAvailable) return;
+    if (id === "plane" && !this.planeAvailable) return;
     const selected = this.tools.find(tool => tool.id === id);
     if (!selected?.body) return;
     this.drawerEntry = null;
     this.pendingDrops.delete(selected.body);
+    this.ceilingFlights.delete(selected.body);
     this.finishOfficeGrab();
     if (this.weapon) this.dropTool();
     this.impactAudio.action(id === "latte" || id === "phone" || isHiddenTool(id) ? "pickup" : "equip", selected?.root.position);
@@ -1334,9 +1471,10 @@ export class BreakoutEngine {
     this.weapon = id; this.hammer.setActive(isMeleeTool(id)); this.shooting = false; this.lastShot = -10; this.held.clear(); this.held.add(this.toolModels.get(id)!); this.held.visible = !isMeleeTool(id);
     if (this.pickup.active) { this.held.visible = false; this.hammer.root.visible = false; }
     this.tools.forEach(tool => {
-      if (!tool.body || this.returningTools.has(tool) || (tool === this.latteTool && this.latteEffects.cupFlying)) return;
+      if (!tool.body || this.ceilingFlights.has(tool.body) || this.returningTools.has(tool) || (tool === this.latteTool && this.latteEffects.cupFlying)) return;
       if (tool.id === "pizza" && (!this.pizza?.available || this.pizza.spent)) return;
       if (tool.id === "star" && !this.starAvailable) return;
+      if (tool.id === "plane" && !this.planeAvailable) return;
       const waitingToDrop = this.pendingDrops.has(tool.body);
       const visible = tool.id !== id && !waitingToDrop;
       this.physics.setPropEnabled(tool.body, visible);
@@ -1470,6 +1608,17 @@ export class BreakoutEngine {
       return;
     }
     const end = hit && hit.distance <= spec.reach ? hit.point : origin.clone().addScaledVector(direction, spec.reach);
+    if (this.weapon === "plane") {
+      const blast = this.planeBlast ??= new PlaneBlast(this.scene, this.resources);
+      blast.fire(end, !!hit, hit?.face?.normal.clone().transformDirection(hit.object.matrixWorld));
+      this.impactAudio.action("laser");
+      if (hit) {
+        this.impactAudio.action("ignite", end);
+        this.physics.hit(hit.object, hit.point, direction, spec.power, spec.radius);
+        this.checkEscape();
+      }
+      return;
+    }
     if (this.weapon === "phone") {
       const start = new THREE.Vector3(0, .012, -.208).applyMatrix4(this.heldToolWorldPose(this.pickupDestination));
       this.phoneMemes.launch(start, end, spec.reach);
@@ -1560,7 +1709,7 @@ export class BreakoutEngine {
   escape = () => {
     if (this.phase === "escaping" || this.phase === "landscape") return;
     this.pauseOfficeMedia(true);
-    this.latteEffects.reset(); this.pizza?.reset(); this.hideRadioStar();
+    this.latteEffects.reset(); this.pizza?.reset(); this.hideRadioStar(); this.resetCeilingDrops();
     this.finishOfficeGrab(); this.phoneMemes.clear();
     this.pickup.cancel();
     this.autoDemolition = null;
@@ -1782,7 +1931,7 @@ export class BreakoutEngine {
       star.glow.material.depthTest = true; star.glow.renderOrder = 0;
     });
     this.autoDemolition = null;
-    this.physics.reset(); this.equipment.reset(); this.computer?.reset(); this.pizza?.reset(); this.hideRadioStar();
+    this.physics.reset(); this.equipment.reset(); this.computer?.reset(); this.pizza?.reset(); this.hideRadioStar(); this.resetCeilingDrops();
     this.radioManuallyPaused = false;
     this.radioSound.currentTime = 0;
     this.resetToolPositions(); this.gunRetraction = 0; this.effects.length = 0; this.syncEffects();
@@ -1844,6 +1993,7 @@ export class BreakoutEngine {
     const state: BreakoutState = { phase: this.phase, weapon: this.weapon, drawerMode: this.drawerMode,
       availableTools: this.tools.filter(tool => tool.body && (tool.id !== "latte" || !this.latte.spent)
         && (tool.id !== "pizza" || (this.pizza?.available && !this.pizza.spent))
+        && (tool.id !== "plane" || this.planeAvailable)
         && (tool.id !== "star" || this.starAvailable)).map(tool => tool.id),
       destroyed: Math.min(100, Math.round(this.physics.broken / BREAKOUT_TARGET * 100)), prompt, locked: document.pointerLockElement === this.renderer.domElement, boardStage };
     const json = JSON.stringify(state); if (json !== this.lastState) { this.lastState = json; this.callbacks.update(state); }
@@ -1978,9 +2128,9 @@ export class BreakoutEngine {
     const pullback = this.entryPaint ? officePullbackProgress(now) : 1;
     if (this.landscapeWarmupPending && pullback >= 1) {
       this.landscapeWarmupPending = false;
-      const warm = () => { void this.warmLandscapePrograms().catch(() => { /* The normal draw can retry a warm-up. */ }); };
-      if (typeof window.requestIdleCallback === "function") window.requestIdleCallback(warm, { timeout: 850 });
-      else window.setTimeout(warm, 32);
+      this.whenIdle(() => {
+        void this.warmLandscapePrograms().catch(() => { /* The normal draw can retry a warm-up. */ });
+      });
     }
     if (this.entryPaint && pullback >= 1) {
       const paint = officePaintProgress(now);
@@ -2062,9 +2212,7 @@ export class BreakoutEngine {
       this.equipment.updateRadioWaves(!this.radioSound.muted && this.radioSound.volume > 0, this.radioSound.currentTime);
     }
     if (this.phase === "office") this.computer?.update(dt, this.camera, this.reducedMotion, this.pointerInside ? this.pointer : null);
-    // Camera coordinates span two units vertically. Lower the grip by 12% of
-    // the viewport on phones and tablets, independent of aspect and FOV.
-    const gripDropNdc = this.drawerMode ? .24 : 0;
+    const gripDropNdc = getGripDropNdc(this.weapon, this.compact, this.drawerMode);
     if (isMeleeTool(this.weapon) && this.phase === "office" && !this.autoDemolition) {
       this.targetRay();
       this.hammer.update(this.ray, this.camera, dt, this.time, !this.pickup.active && this.shooting, gripDropNdc);
@@ -2090,6 +2238,7 @@ export class BreakoutEngine {
         this.held.position.set(this.compact ? .078 : .19, -.16 + bob - this.gunRetraction * .06,
           -.86 + this.gunRetraction * .34 + this.recoil * .025);
       }
+      if (this.weapon === "plane") this.held.position.set(this.compact ? .04 : .13, -.19 + bob, -1.07 + this.gunRetraction * .12 + this.recoil * .02);
       if (this.weapon === "pizza") this.held.position.set(this.compact ? .07 : .15, -.17 + bob, -.91 + this.gunRetraction * .23 + this.recoil * .025);
       if (this.weapon === "star") this.held.position.set(this.compact ? .095 : .25, -.22 + bob, -.97 + this.gunRetraction * .16);
       if (this.weapon === "latte") this.held.position.set(this.compact ? .09 : .20, -.155 + bob, -.90 + this.gunRetraction * .28 + this.recoil * .027);
@@ -2119,7 +2268,9 @@ export class BreakoutEngine {
     } else if (this.starBeam?.active) this.stopFiring();
     if (this.phase === "office") {
       if (!this.autoDemolition) this.equipment.updatePrinter(dt);
+      if (this.ceilingFlights.size) this.updateCeilingDrops(dt);
       this.pizza?.update(dt, this.checkEscape);
+      this.planeBlast?.update(dt, this.weapon === "plane" ? this.heldToolWorldPose(this.pickupDestination) : null, this.camera, this.reducedMotion);
       const cup = this.latteTool;
       if (this.weapon === "latte" || cup.root.visible) {
         const held = this.weapon === "latte";
@@ -2145,7 +2296,8 @@ export class BreakoutEngine {
       vegetationRay, dt, this.vegetationPointerRevision, previousVegetationRay, insideRoom);
     const propsMoving = this.physics.shadowsMoving;
     this.environment.updateCeiling();
-    this.environment.office.updateDecorations(propsMoving);
+    const filesMoving = this.environment.office.files.update(dt, this.camera);
+    this.environment.office.updateDecorations(propsMoving || filesMoving);
     this.lighting.update(this.camera.position.z, this.physics.broken, propsMoving || this.hammer.shadowMoving || this.pickup.active || this.time - this.equipStart < .4);
     const boardDepth = this.board && this.boardOpen && !this.viewTravel ? this.camera.position.z - this.board.center.z : undefined;
     this.pigeon.update(this.time, dt, this.camera, this.phase === "landscape", this.reducedMotion, boardDepth);

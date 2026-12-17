@@ -43,7 +43,8 @@ function pizzaGeometry(resources: Resource[]) {
 function cheeseHeight(x: number, z: number) {
   // A little droop at the point and small pockets of melted cheese catch the room light.
   return .007 - .012 * Math.exp(-((z + .24) ** 2) / .004)
-    + .0018 * Math.sin(x * 91 + z * 28) * Math.cos(z * 67 - x * 22)
+    + .0022 * Math.sin(x * 91 + z * 28) * Math.cos(z * 67 - x * 22)
+    + .0028 * Math.max(0, Math.cos(x * 129 - z * 72) * Math.sin(z * 112 + x * 62)) ** 2
     + .0012 * Math.cos(x * 31 - z * 48);
 }
 
@@ -57,12 +58,31 @@ function baseVertex(across: number, length: number): Vertex {
 
 function pizzaBase(resources: Resource[]) {
   const geo = pizzaGeometry(resources);
-  geo.patch(17, 23, 'cheese', true, baseVertex);
+  geo.patch(25, 38, 'cheese', true, baseVertex);
   geo.patch(12, 15, 'bottom', false, (u,v) => {
     const p=baseVertex(u,v); p.y -= .0145 + .004*v; return p;
   });
   for (const side of [0,1]) {
-    geo.patch(23, 2, 'bread', side === 1, (u,v) => {
+    // Roll the melted edge over the cut, with a few longer, rounded drips.
+    // It shares the slice mesh, UVs and draw call even while in flight.
+    const drips = side ? [.19, .45, .72, .86] : [.1, .34, .62, .81];
+    geo.patch(64, 5, 'cheese', side === 1, (u, v) => {
+      const p = baseVertex(side, u);
+      let drop = .006 + .0015 * Math.sin(u * 43 + side);
+      for (const [i, at] of drips.entries()) {
+        const offset = (u - at) / (.021 + (i % 2) * .009);
+        drop += (.021 - i * .003) * Math.exp(-offset * offset);
+      }
+      const rim = Math.sin(Math.PI * v);
+      p.x += (side ? 1 : -1) * (.0004 + .0045 * rim) * Math.min(1, u * 20);
+      p.y += .001 * rim - drop * (1 - v) ** 1.5;
+      p.v -= .042 * (1 - v);
+      p.light = 1 + .25 * rim;
+      // Sample a mozzarella pocket for the hanging lip instead of the tomato edge.
+      p.u = THREE.MathUtils.lerp(.52 + .026 * Math.sin(u * 37), p.u, v ** 3);
+      return p;
+    });
+    geo.patch(38, 2, 'bread', side === 1, (u,v) => {
       const p = baseVertex(side,u);
       p.y -= (.0145+.004*u)*(1-v); p.u=u; p.v=.17+v*.077;
       p.light = v > .98 ? .67 : .93;
@@ -89,7 +109,7 @@ function pepperoni(index: number, resources: Resource[]) {
   const shape=(angle:number,r:number) => {
     const a=angle*Math.PI*2, ca=Math.cos(a), sa=Math.sin(a);
     const width = maxRadius * (1 + .04*Math.sin(3*a+seed)+.023*Math.cos(7*a-seed));
-    const lip = .002+.0045*(.6+.4*Math.sin(3*a+seed))+.0022*Math.sin(5*a-seed);
+    const lip = .002+.0065*(.6+.4*Math.sin(3*a+seed))+.0022*Math.sin(5*a-seed);
     return {x:ca*width*r,y:lip*r**3+.00065*r*Math.sin(4*a+seed),z:sa*width*r*.94,
       u:.50 + ca*r*.34+.09*Math.sin(seed),v:.50 + sa*r*.34+.09*Math.cos(seed),light:1};
   };
@@ -104,6 +124,43 @@ function pepperoni(index: number, resources: Resource[]) {
     const p=shape(a,1); p.y-=v*.0033;p.light=.58;return p;
   });
   return geo.finish();
+}
+
+// The upper half of the existing atlas contains mozzarella and pepperoni.
+// Use the baked colour variation as relief for oily highlights, leaving the
+// underside and the outside of the crust dry. No extra texture fetches.
+function glaze(shader: THREE.WebGLProgramParametersWithUniforms) {
+  shader.fragmentShader = shader.fragmentShader
+    .replace("#include <map_fragment>", `
+      #include <map_fragment>
+      float topping = step(.5, vMapUv.y);
+      float salami = step(.5, vMapUv.x);
+      float toasted = dot(diffuseColor.rgb, vec3(.33,.55,.12));
+      vec3 golden = diffuseColor.rgb * vec3(1.12, .99, .65)
+        + vec3(.17,.15,.13) * smoothstep(.45,.89,toasted);
+      vec3 spiced = diffuseColor.rgb * vec3(1.13,.78,.67);
+      diffuseColor.rgb = mix(diffuseColor.rgb, mix(golden, spiced, salami), topping);
+    `)
+    .replace("#include <roughnessmap_fragment>", `
+      #include <roughnessmap_fragment>
+      float wet = topping * smoothstep(.045, .36, toasted + .08 * salami);
+      roughnessFactor = mix(.72, .26, wet);
+    `)
+    .replace("#include <normal_fragment_maps>", `
+      #include <normal_fragment_maps>
+      vec2 slope = vec2(dFdx(toasted), dFdy(toasted));
+      normal = normalize(normal - vec3(clamp(slope * 1.55, -.19, .19), 0.) * topping);
+    `)
+    .replace("#include <opaque_fragment>", `
+      vec3 reflection = reflect(-normalize(vViewPosition), normal);
+      float panel = max(0., dot(reflection, normalize(vec3(-.27,1.,.26))));
+      float strip = max(0., dot(reflection, normalize(vec3(.10,1.,-.52))));
+      float glint = .64 * pow(panel, 76.) + .93 * pow(strip, 98.);
+      outgoingLight += wet * vec3(1.,.9,.72) * (.085 * pow(panel, 9.) + glint);
+      outgoingLight += .38 * topping * vec3(1.,.90,.74)
+        * smoothstep(.80,.985,reflection.y) * smoothstep(.052,.142,length(slope));
+      #include <opaque_fragment>
+    `);
 }
 
 type Flight = { mesh: THREE.Object3D; velocity: THREE.Vector3; remaining: number; slice: boolean };
@@ -134,6 +191,7 @@ export class PrinterPizza {
     }
     const material = new THREE.MeshStandardMaterial({ map: atlas, vertexColors: true, roughness: .66 });
     const salami = new THREE.MeshStandardMaterial({ map: atlas, vertexColors: true, roughness: .43 });
+    if (atlas) material.onBeforeCompile = salami.onBeforeCompile = glaze;
     const base = new THREE.Mesh(pizzaBase(resources), material);
     base.name = "Baked cheese slice"; base.castShadow = base.receiveShadow = true;
     this.cheese.add(base);

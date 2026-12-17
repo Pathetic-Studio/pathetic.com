@@ -21,7 +21,7 @@ console.error = (...args) => failures.push(args.join(' '));
 const start = performance.now();
 try {
   await fs.symlink(path.join(root, 'node_modules'), path.join(temporary, 'node_modules'), 'dir');
-  for (const name of ['fracture-geometry', 'wall-fracture', 'office-finish', 'destruction', 'weapon-options', 'star-beam', 'office-props', 'stereo-waves', 'copier-print-run', 'printer-pizza', 'office-equipment', 'ceiling-nest', 'crt-housing', 'crt-contents', 'crt-core', 'workshop-tube', 'workshop-rat-eyes', 'workshop-rat', 'workshop-electricity', 'workshop-light', 'workshop-chassis', 'workshop-circuit-board', 'workshop-terminal', 'monitor-workshop', 'office-monitor', '../office-visuals']) {
+  for (const name of ['fracture-geometry', 'wall-fracture', 'office-finish', 'destruction', 'weapon-options', 'star-beam', 'office-files', 'office-props', 'stereo-waves', 'copier-print-run', 'paper-plane', 'printer-pizza', 'office-equipment', 'ceiling-nest', 'crt-housing', 'crt-contents', 'crt-core', 'workshop-tube', 'workshop-rat-eyes', 'workshop-rat', 'workshop-electricity', 'workshop-light', 'workshop-chassis', 'workshop-circuit-board', 'workshop-terminal', 'monitor-workshop', 'office-monitor', '../office-visuals']) {
     const source = await fs.readFile(path.join(root, 'components/jobs/breakout', `${name}.ts`), 'utf8');
     const output = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2020 } }).outputText.replace(/from "\.\/([^"]+)"/g, 'from "./$1.mjs"');
     await fs.writeFile(path.join(temporary, `${path.basename(name)}.mjs`), output.replace('from "../office-visuals"', 'from "./office-visuals.mjs"'));
@@ -49,7 +49,8 @@ try {
       }
     }
   }
-  const { layout, updateDecorations } = loadOfficeProps(scene, physics, resources, false);
+  const jobs = [{title:"Creative Producer"}, {title:"Account Director"}];
+  const { layout, updateDecorations, files } = loadOfficeProps(scene, physics, resources, false, jobs);
   const decorationBatch = scene.getObjectByName('Office metal details');
   const decorationProxies = [];
   layout.desk.traverse(object => {
@@ -82,7 +83,8 @@ try {
   assert(smallProxies.every(object => smallBatches.some(batch => object.geometry === batch.geometry)), 'Small office objects must reuse the two shared geometries');
   const detailTriangles = smallBatches.reduce((sum, batch) => sum + batch.count * batch.geometry.index.count / 3, 0);
   assert(detailTriangles < 2200, 'Paper edges, binder covers and round eyelets must retain a small geometry budget');
-  assert.equal(physics.props.length, 8, 'The clipped stack, phone, three binders and three folders each have their own body');
+  assert.equal(physics.props.length, 5+jobs.length, 'The clipped stack, phone, three binders and each job folder have their own body');
+  for (const job of jobs) assert(scene.getObjectByName(job.title+" folder"));
   assert(physics.props.every(prop => prop.body.shapes.length === 1 && prop.body.sleepState === CANNON.Body.SLEEPING), 'Extra desk props must use simple sleeping box colliders');
   const phone = scene.getObjectByName('Office desk phone'), phoneMeshes = [];
   phone.traverse(object => { if (object instanceof THREE.Mesh) phoneMeshes.push(object); });
@@ -638,7 +640,15 @@ try {
   physics.hit(noteSupport, noteSupport.position, new THREE.Vector3(0, 0, -1), 3, 0);
   assert.equal(doodle.parent, scene, 'Breaking a cubicle panel releases its attached notes');
   physics.reset();
-  const binder = scene.getObjectByName('Designer binder'), nextBinder = scene.getObjectByName('Creative Strategist binder');
+  const binder = scene.getObjectByName('BIG PANTS binder'), nextBinder = scene.getObjectByName('HAT TAX binder');
+  for (const folder of [binder,nextBinder,scene.getObjectByName("COFFEE DEBT binder")]) {
+    for(let i=0; i<2; i++) physics.hit(folder.children[0],folder.position,new THREE.Vector3(0,0,-1),2,0);
+  }
+  files.update(.35, new THREE.PerspectiveCamera());
+  assert.equal(files.cards.length,21,"Only one burst per file");
+  assert(files.covers.every(({pivot})=>pivot.rotation.x > 1));
+  files.reset();
+  assert(files.covers.every(({pivot})=>pivot.rotation.x===0) && !files.cards.length);
   assert(binder.userData.propBody !== nextBinder.userData.propBody, 'Binders can be picked up independently');
   assert(physics.beginGrab(binder.children[0], binder.getWorldPosition(new THREE.Vector3())));
   physics.reset();
@@ -1133,6 +1143,50 @@ try {
     }
     shell.dispose();
   }
+  {
+    const { paperPlane, PlaneBlast } = await import(pathToFileURL(path.join(temporary, 'paper-plane.mjs')));
+    const office = new THREE.Scene(), physics = new OfficeDestruction(office, 24);
+    const plane = paperPlane(office, physics, resources);
+    assert.equal(plane.hit.userData.weapon, 'plane');
+    const fx = new PlaneBlast(office, resources);
+    const camera = new THREE.PerspectiveCamera();
+    const pose = new THREE.Matrix4().makeTranslation(0, 0, -1);
+    const smoke = office.getObjectByName('Pink smoke and embers');
+    const spark = smoke.geometry.getAttribute('spark'), card = new THREE.Matrix4();
+    for (const distance of [1, 4, 9]) {
+      fx.fire(new THREE.Vector3(0, 0, -distance), true, new THREE.Vector3(0, 0, 1));
+      let glints = 0;
+      for (let frame = 0; frame < 100; frame++) {
+        fx.update(1 / 60, pose, camera, false);
+        for (let i = 0; i < smoke.count; i++) {
+          if (spark.getZ(i) !== 5) continue; // Four-point glints
+          smoke.getMatrixAt(i, card);
+          const width = card.elements[0], depth = -card.elements[14];
+          assert(width > 0 && width < .16 && width < .03 * depth, 'Glints stay small even on point-blank impacts');
+          glints++;
+        }
+      }
+      assert(glints > 0 && !smoke.visible, 'Every burst sparkles and dissipates while the plane is held');
+      fx.reset();
+    }
+    for (let i = 0; i < 8; i++) {
+      fx.fire(new THREE.Vector3(1, 2, -5), true);
+      fx.update(.02, pose, camera, false);
+      assert(smoke.visible && smoke.count <= 160, 'Consecutive shots use a fixed particle budget');
+    }
+    fx.reset();
+    fx.update(.02, null, camera, false);
+    assert(!smoke.visible && smoke.count === 0, 'Reset cancels smoke and fire immediately');
+    fx.fire(new THREE.Vector3(1, 2, -5), false);
+    fx.update(.02, pose, camera, false);
+    assert(!smoke.visible, 'A shot through a hole has beams but no mid-air explosion');
+    fx.fire(new THREE.Vector3(1, 2, -5), true);
+    fx.update(.02, pose, camera, true);
+    assert(smoke.visible && smoke.count <= 14);
+    for (let i = 0; i < 120; i++) fx.update(.02, null, camera, false);
+    assert(!smoke.visible, 'Dropping the plane lets the last fire die out');
+  }
+
   {
     const { prepareCeilingNest } = await import(pathToFileURL(path.join(temporary, 'ceiling-nest.mjs')));
     const office = new THREE.Scene(), physics = new OfficeDestruction(office, 24);

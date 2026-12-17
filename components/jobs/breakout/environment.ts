@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import type { DeskJob } from "./office-files";
 import { loadOfficeProps } from "./office-props";
 import { OfficeDestruction } from "./destruction";
 import type { Resource } from "./weapons";
@@ -9,7 +10,8 @@ import { OFFICE_LIGHT_PANELS, OFFICE_CEILING_HEIGHT } from "./lighting";
 import { prepareCeilingNest } from "./ceiling-nest";
 export { terrainHeight } from "./landscape";
 
-export function buildEnvironment(scene: THREE.Scene, physics: OfficeDestruction, resources: Resource[], compact: boolean) {
+export function buildEnvironment(scene: THREE.Scene, physics: OfficeDestruction, resources: Resource[], compact: boolean, jobs: DeskJob[],
+  onDrop: (item: "plane" | "glasses" | "nest", origin: THREE.Vector3) => void) {
   const track = <T extends Resource>(resource: T) => { resources.push(resource); return resource; };
   const material = (color: number, roughness = 0.8, metalness = 0) => track(new THREE.MeshStandardMaterial({ color, roughness, metalness }));
   const boxGeometry = track(new THREE.BoxGeometry(1, 1, 1));
@@ -90,9 +92,15 @@ export function buildEnvironment(scene: THREE.Scene, physics: OfficeDestruction,
     const body = physics.addStaticBox(new THREE.Vector3(px, OFFICE_CEILING_HEIGHT, pz), new THREE.Vector3(width / 2, .05, depth / 2));
     const lit = fixtureIndex !== -1;
     const spillNest = x === 3 && z === -5 ? prepareCeilingNest(physics, body, resources) : undefined;
+    // Both front lights remain in the starting view, even in portrait.
+    const prize = spillNest ? "nest" : x === -3 && z === -5 ? "glasses" : x === 1 && z === -5 ? "plane" : null;
+    const onOpen = prize ? () => {
+      spillNest?.();
+      onDrop(prize, new THREE.Vector3(px, OFFICE_CEILING_HEIGHT - .23, pz));
+    } : undefined;
     physics.addFracturableMesh(tile, {
       kind: lit ? "metal" : "plaster", body, strength: 2, pieces: lit ? 4 : 6,
-      suspendedTile: { brokenMaterial: lit ? brokenDiffuser : undefined, onOpen: spillNest },
+      suspendedTile: { brokenMaterial: lit ? brokenDiffuser : undefined, onOpen },
     });
     if (fixtureIndex === -1) {
       // The original tile remains pickable; its prepared fragments already
@@ -127,7 +135,7 @@ export function buildEnvironment(scene: THREE.Scene, physics: OfficeDestruction,
     rails.count = railCount; rails.instanceMatrix.needsUpdate = true;
   };
   updateCeiling();
-  const office = loadOfficeProps(scene, physics, resources, compact);
+  const office = loadOfficeProps(scene, physics, resources, compact, jobs);
   const landscape = createLandscape(scene, resources, compact);
   return { ceiling, fixtures, computerMount, landscape, office, updateCeiling };
 }
