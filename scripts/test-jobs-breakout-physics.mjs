@@ -21,7 +21,7 @@ console.error = (...args) => failures.push(args.join(' '));
 const start = performance.now();
 try {
   await fs.symlink(path.join(root, 'node_modules'), path.join(temporary, 'node_modules'), 'dir');
-  for (const name of ['fracture-geometry', 'wall-fracture', 'office-finish', 'destruction', 'weapon-options', 'star-beam', 'office-files', 'office-props', 'stereo-waves', 'copier-print-run', 'paper-plane', 'printer-pizza', 'office-equipment', 'ceiling-nest', 'crt-housing', 'crt-contents', 'crt-core', 'workshop-tube', 'workshop-rat-eyes', 'workshop-rat', 'workshop-electricity', 'workshop-light', 'workshop-chassis', 'workshop-circuit-board', 'workshop-terminal', 'monitor-workshop', 'office-monitor', '../office-visuals']) {
+  for (const name of ['fracture-geometry', 'wall-fracture', 'office-finish', 'destruction', 'weapon-options', 'star-beam', 'office-files', 'office-props', 'stereo-waves', 'copier-print-run', 'paper-plane', 'printer-pizza', 'equipment-parts', 'stereo-model', 'office-equipment', 'ceiling-nest', 'crt-housing', 'crt-contents', 'crt-core', 'workshop-tube', 'workshop-rat-eyes', 'workshop-rat', 'workshop-electricity', 'workshop-light', 'workshop-chassis', 'workshop-circuit-board', 'workshop-terminal', 'monitor-workshop', 'office-monitor', '../office-visuals']) {
     const source = await fs.readFile(path.join(root, 'components/jobs/breakout', `${name}.ts`), 'utf8');
     const output = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2020 } }).outputText.replace(/from "\.\/([^"]+)"/g, 'from "./$1.mjs"');
     await fs.writeFile(path.join(temporary, `${path.basename(name)}.mjs`), output.replace('from "../office-visuals"', 'from "./office-visuals.mjs"'));
@@ -717,8 +717,11 @@ try {
     assert.equal(impacts.hits, beforeCopier + 1, 'A retired copier cannot repeat its breaking sound');
     assert(impacts.material === 'plastic' && impacts.isBreak);
     assert.equal(physics.broken, 1, 'Repeated hits on a retired printer cannot duplicate debris');
+    assert.equal(physics.world.constraints.filter(j => j instanceof CANNON.HingeConstraint).length, 1,
+      'The lid stays attached by one rear hinge during the first part of the break');
     const sheets = physics.props.filter(p => p.enabled && p.object.name.startsWith('Printed sheet'));
     assert.equal(sheets.length, 5);
+    assert.notEqual(sheets[0].body.velocity.x, sheets[4].body.velocity.x, 'The loose printouts fan apart');
     assert(sheets.every(p => printed.includes(p.object) && p.object.material === printed[0].material),
       'Breaking the tray releases the actual printouts, with their original art');
     assert.equal(pizzaReveals, round + 1, 'The copier releases its hidden slice once per reset');
@@ -745,6 +748,14 @@ try {
       assert(shard && physics.canGrab(shard) && physics.collisionTargets.includes(shard), name + ' detaches on the first impact');
     }
     const cassette = scene.getObjectByName('Radio cassette');
+    const door = scene.getObjectByName('Radio tape door');
+    assert(physics.canGrab(door) && door.userData.detachedBody !== cassette.userData.detachedBody,
+      'The door and tape can tumble independently');
+    for (const name of ['Radio speaker left','Radio speaker right','Radio battery A','Radio battery B']) {
+      const part = scene.getObjectByName(name).userData.detachedBody;
+      assert(part.shapes[0] instanceof CANNON.Cylinder && part.angularVelocity.length() > 0,
+        name + ' has a round collider and spins on release');
+    }
     if (round) assert.equal(cassette.userData.detachedBody, cassetteBody, 'A second smash reuses the prepared cassette body');
     cassetteBody = cassette.userData.detachedBody;
     assert(cassette.userData.detachedBody.velocity.z > 0, 'The cassette ejects from the front of the machine');
@@ -778,6 +789,8 @@ try {
     if (round) assert.equal(physics.props.length, fragmentPoolSize, 'A replay reuses the same fragments');
     fragmentPoolSize = physics.props.length;
     physics.reset(); equipment.reset();
+    assert(!physics.world.constraints.some(j => j instanceof CANNON.HingeConstraint),
+      'A reset mid-break leaves no detached hinges in the world');
     assert(equipment.isRadio(radio) && printer.visible && chair.visible);
     assert.equal(physics.world.bodies.length, fullyEquipped);
   }
@@ -1057,11 +1070,20 @@ try {
     revealedSlice = pizza;
     physics.hit(printer, printer.localToWorld(new THREE.Vector3(.11,.36,.28)), direction, 3, 0);
     assert(pizza.available && pizza.body.world && pizza.root.position.y > .5);
+    const lid = scene.getObjectByName('Scanner lid'), bed = scene.getObjectByName('Scanner bed');
+    let opening = 0;
     for (let i = 0; i < 120; i++) {
       equipment.updatePrinter(1 / 60);
       physics.step(1 / 60);
+      if (physics.world.constraints.some(j => j instanceof CANNON.HingeConstraint)) {
+        opening = Math.max(opening, lid.quaternion.angleTo(bed.quaternion));
+      }
     }
+    assert(opening > .05 && !physics.world.constraints.some(j => j instanceof CANNON.HingeConstraint),
+      'The lid pivots away from the scanner before the hinge lets go');
     const cover = scene.getObjectByName('Feeder cover');
+    assert.equal(cover.userData.propBody.collisionFilterMask, -1,
+      'The feeder re-enables all contacts after the initial split');
     assert(cover.visible && !scene.getObjectByName('Copier cabinet').visible && cover.position.y < 1.05,
       'Breaking the scanner unclips its supports and lets the feeder fall');
     assert(pizza.root.position.y < .12 && physics.canGrab(pizza.root),

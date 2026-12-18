@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="512" viewBox="0 0 1024 512" font-family="Arial,Helvetica,sans-serif" font-weight="bold">
+  <defs>
+    <linearGradient id="glass" x2="0" y2="1">
+      <stop stop-color="#07090b"/><stop offset=".36" stop-color="#283030"/><stop offset=".42" stop-color="#151b1b"/><stop offset="1" stop-color="#0d1012"/>
+    </linearGradient>
+    <pattern id="scale" width="60" height="26" patternUnits="userSpaceOnUse">
+      <path d="M1 26V2 M7 26V18 M13 26V18 M19 26V18 M25 26V18 M31 26V11 M37 26V18 M43 26V18 M49 26V18 M55 26V18" fill="none" stroke="#f9edca" stroke-width="2"/>
+    </pattern>
+    <pattern id="mesh" width="10" height="6" patternUnits="userSpaceOnUse">
+      <rect width="10" height="6" fill="#eee"/>
+      <path d="M0 3H10" stroke="#999" stroke-width="1.5"/>
+      <circle cx="2" cy="1.8" r="2" fill="#2b2b2b"/><circle cx="7" cy="4.6" r="2" fill="#1b1b1b"/>
+    </pattern>
+    <pattern id="slot" width="110" height="13" patternUnits="userSpaceOnUse">
+      <path d="M5 6H102" stroke="#555654" stroke-width="10" stroke-linecap="round"/>
+      <path d="M5 5H102" stroke="#08090a" stroke-width="8" stroke-linecap="round"/>
+    </pattern>
+    <pattern id="flutes" width="7" height="60" patternUnits="userSpaceOnUse">
+      <rect width="7" height="60" fill="#888"/><rect width="4" height="60" fill="#eee"/>
+    </pattern>
+  </defs>
+  <path fill="white" d="M0 0H1024V512H0z"/>
+  <rect x="4" y="4" width="728" height="122" fill="url(#glass)"/>
+  <g font-size="24">
+    <text x="21" y="45" fill="#eda255">FM</text>
+    <text x="21" y="107" fill="#f7eed4">AM</text>
+    <text x="83" y="45" fill="#fff5cd" word-spacing="27">88 90 92 94 96 98 100 102 104 106 108</text>
+    <text x="85" y="107" fill="#a5d6b4" word-spacing="35">53 60 70 80 100 120 140 160</text>
+    <text x="668" y="44" fill="#f9f0d2" font-size="18">MHz</text>
+    <text x="667" y="104" fill="#f9f0d2" font-size="18">kHz</text>
+    <rect x="80" y="52" width="573" height="26" fill="url(#scale)"/>
+  </g>
+  <rect x="4" y="128" width="388" height="126" fill="#ded6bc"/>
+  <path fill="#ee6b32" d="M4 168H392V184H4z"/><path fill="#c53627" d="M4 187H392V199H4z"/>
+  <text x="19" y="160" fill="#1d1918" font-size="27">A</text>
+  <text x="48" y="158" fill="#181914" font-family="Georgia,serif" font-style="italic" font-size="28">Break Free</text>
+  <text x="318" y="161" font-size="27">C60</text>
+  <rect x="398" y="129" width="336" height="88" fill="#242525"/>
+  <text x="409" y="186" font-size="55" letter-spacing="-2" fill="#f8f6ec">PATHETIC</text>
+  <path d="M680 145H698V188H680z" fill="#ef4023"/><path d="M703 145H722V188H703z" fill="#ef9c28"/>
+  <rect x="4" y="260" width="278" height="250" fill="url(#mesh)"/>
+  <path d="M299 228H550V294H299z" fill="#242525"/>
+  <text fill="#e7e3d8" font-size="30" letter-spacing="1" x="307" y="272">STEREO  490</text>
+  <rect x="299" y="302" width="337" height="137" fill="#262728"/>
+  <rect x="303" y="306" width="327" height="127" fill="url(#slot)"/>
+  <rect x="739" y="4" width="280" height="102" fill="url(#flutes)"/>
+  <rect x="739" y="121" width="280" height="120" fill="#28292b"/>
+  <rect x="749" y="131" width="258" height="98" rx="5" fill="#f1e1c0"/>
+  <path d="M761 208 Q859 107 993 208" stroke="#202226" stroke-width="20" stroke-dasharray="5 8" fill="none"/>
+  <path d="M929 168 L990 195" stroke="#d23116" stroke-width="12"/>
+  <text x="873" y="220" font-size="35" text-anchor="middle">VU</text>
+</svg>

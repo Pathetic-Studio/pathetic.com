@@ -13,7 +13,7 @@ import { WeaponPickup } from "./weapon-pickup";
 import { StarBeam } from "./star-beam";
 import { PhoneMemes } from "./phone-memes";
 import { paperPlane, PlaneBlast } from "./paper-plane";
-import { PrinterPizza } from "./printer-pizza";
+import { PrinterPizza, pizzaFinish } from "./printer-pizza";
 import { CUP, LatteCup } from "./latte-cup";
 import { LatteEffects } from "./latte-effects";
 import { MatrixDeskModel } from "./matrix-desk-model";
@@ -83,6 +83,7 @@ export class BreakoutEngine {
   private pickup = new WeaponPickup();
   private phoneMemes: PhoneMemes;
   private pizza?: PrinterPizza;
+  private sliceFinish?: ReturnType<typeof pizzaFinish>;
   private glassesBody?: Body;
   private ceilingFlights = new Map<Body, {
     root: THREE.Object3D; from: THREE.Vector3; to: THREE.Vector3; elapsed: number; plane: boolean;
@@ -274,7 +275,8 @@ export class BreakoutEngine {
 
   private revealPizza = (position: THREE.Vector3, rotation: THREE.Quaternion, velocity: THREE.Vector3) => {
     if (!this.pizza) {
-      this.pizza = new PrinterPizza(this.scene, this.physics, this.resources, (kind, point) => this.impactAudio.food(kind, point));
+      this.pizza = new PrinterPizza(this.scene, this.physics, this.resources,
+        (kind, point) => this.impactAudio.food(kind, point), this.sliceFinish ??= pizzaFinish(this.resources));
       const { root, body, held, hit } = this.pizza;
       this.tools.push({ id: "pizza", root, body, hit, home: position.clone(), height: .046, pickedUp: true });
       this.toolModels.set("pizza", held);
@@ -765,6 +767,7 @@ export class BreakoutEngine {
       await Promise.all([this.lighting.ready, this.reflectionsReady]);
       if (this.disposed) return;
       const initialView = this.callbacks.entry().view;
+      if (initialView === "office") this.whenIdle(() => { this.sliceFinish ??= pizzaFinish(this.resources); });
       const city = matrixCityView();
       if (initialView === "office" && !this.reducedMotion && matrixOfficeWaiting() && city) {
         this.entryPaint = new MatrixOfficePaint(this.renderer, this.deskModel.root.position, city);
@@ -2267,7 +2270,7 @@ export class BreakoutEngine {
       if (fractured) this.checkEscape();
     } else if (this.starBeam?.active) this.stopFiring();
     if (this.phase === "office") {
-      if (!this.autoDemolition) this.equipment.updatePrinter(dt);
+      this.equipment.updatePrinter(dt, !this.autoDemolition);
       if (this.ceilingFlights.size) this.updateCeilingDrops(dt);
       this.pizza?.update(dt, this.checkEscape);
       this.planeBlast?.update(dt, this.weapon === "plane" ? this.heldToolWorldPose(this.pickupDestination) : null, this.camera, this.reducedMotion);

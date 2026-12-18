@@ -165,6 +165,28 @@ function glaze(shader: THREE.WebGLProgramParametersWithUniforms) {
 
 type Flight = { mesh: THREE.Object3D; velocity: THREE.Vector3; remaining: number; slice: boolean };
 
+/** Fetch alongside the desk props. An immediate smash still has a coloured
+ * slice if the texture has not decoded yet, without delaying the reveal. */
+export function pizzaFinish(resources: Resource[]) {
+  const material = new THREE.MeshStandardMaterial({ color: 0xf6ba56, vertexColors: true, roughness: .66 });
+  const salami = new THREE.MeshStandardMaterial({ color: 0xbc3821, vertexColors: true, roughness: .43 });
+  resources.push(material,salami);
+  if (typeof document !== "undefined") {
+    const atlas = new THREE.TextureLoader().load("/images/jobs-breakout/pizza-materials.webp", texture => {
+      for (const surface of [material,salami]) {
+        surface.color.setHex(0xffffff);
+        surface.map = texture;
+        surface.onBeforeCompile = glaze;
+        surface.needsUpdate = true;
+      }
+    });
+    atlas.colorSpace = THREE.SRGBColorSpace;
+    atlas.anisotropy = 4;
+    resources.push(atlas);
+  }
+  return { material, salami };
+}
+
 export class PrinterPizza {
   readonly root = new THREE.Group();
   readonly held: THREE.Group;
@@ -184,14 +206,8 @@ export class PrinterPizza {
   private travel = new THREE.Vector3();
 
   constructor(scene: THREE.Scene, private physics: OfficeDestruction, resources: Resource[],
-    private onContact?: (kind: PizzaContact, point: THREE.Vector3) => void) {
-    const atlas = typeof document === "undefined" ? null : new THREE.TextureLoader().load("/images/jobs-breakout/pizza-materials.webp");
-    if (atlas) {
-      atlas.colorSpace = THREE.SRGBColorSpace; atlas.anisotropy = 4; resources.push(atlas);
-    }
-    const material = new THREE.MeshStandardMaterial({ map: atlas, vertexColors: true, roughness: .66 });
-    const salami = new THREE.MeshStandardMaterial({ map: atlas, vertexColors: true, roughness: .43 });
-    if (atlas) material.onBeforeCompile = salami.onBeforeCompile = glaze;
+    private onContact?: (kind: PizzaContact, point: THREE.Vector3) => void, finish = pizzaFinish(resources)) {
+    const { material, salami } = finish;
     const base = new THREE.Mesh(pizzaBase(resources), material);
     base.name = "Baked cheese slice"; base.castShadow = base.receiveShadow = true;
     this.cheese.add(base);
@@ -211,7 +227,7 @@ export class PrinterPizza {
     const proxyMaterial = new THREE.MeshBasicMaterial({ visible: false });
     // The triangular proxy follows the crust instead of capturing the empty corners of a box.
     this.hit = new THREE.Mesh(base.geometry, proxyMaterial); this.hit.scale.set(1.03, 1.1, 1.03);
-    this.hit.userData.pickupProxy = true; this.root.add(this.hit); resources.push(material,salami,proxyMaterial);
+    this.hit.userData.pickupProxy = true; this.root.add(this.hit); resources.push(proxyMaterial);
     this.body = physics.addProp(this.root, half, .20, undefined, "pizza");
     this.reset();
   }

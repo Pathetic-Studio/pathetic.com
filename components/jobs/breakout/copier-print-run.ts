@@ -20,6 +20,8 @@ type Page = { mesh: THREE.Mesh<THREE.PlaneGeometry>; body?: Body; advance: numbe
 export class CopierPrintRun {
   private pages: Page[] = [];
   private elapsed = 0;
+  private airborne = 0;
+  private normal = new THREE.Vector3();
   private count = 0;
   private feeding = false;
   private nextArt = 0;
@@ -117,6 +119,7 @@ export class CopierPrintRun {
   }
 
   release(forward: THREE.Vector3, inherited: THREE.Vector3) {
+    this.airborne = this.count ? 1.25 : 0;
     this.copier.updateWorldMatrix(true, true);
     for (let i = 0; i < this.count; i++) {
       const page = this.pages[i], mesh = page.mesh;
@@ -126,14 +129,36 @@ export class CopierPrintRun {
       mesh.userData.propBody = page.body;
       page.body.collisionFilterGroup = 2;
       page.body.collisionFilterMask = ~2;
-      const velocity = inherited.clone().addScaledVector(forward, .46 + i * .08);
-      velocity.x += Math.sin(i * 2.4) * .38; velocity.y += .28 + i * .12;
+      const fan = i - (this.count - 1) / 2;
+      const velocity = inherited.clone().addScaledVector(forward, 1.18 + i * .19);
+      velocity.x += forward.z * fan * .34;
+      velocity.z -= forward.x * fan * .34;
+      velocity.y += .56 + i * .14;
       this.physics.releaseProp(page.body, mesh.position.clone(), mesh.quaternion.clone(), 1, velocity);
-      page.body.angularVelocity.set(.8 + i * .22, Math.sin(i) * .55, Math.cos(i) * .78);
+      page.body.angularVelocity.set(-1.2+i*.34, Math.sin(i)*.87, Math.cos(i)*1.9);
+    }
+  }
+
+  // Air resists a loose copy most strongly when broadside to its motion.
+  // Apply drag only during the initial spill so settled sheets stay asleep.
+  drift(dt: number) {
+    if (this.airborne <= 0) return;
+    this.airborne -= dt;
+    for (let i = 0; i < this.count; i++) {
+      const { body, mesh } = this.pages[i];
+      if (!body?.world || body.position.y < .08 || body.velocity.lengthSquared() < .3) continue;
+      const n = this.normal.set(0,1,0).applyQuaternion(mesh.quaternion);
+      const v = body.velocity;
+      const speed = n.x*v.x + n.y*v.y + n.z*v.z;
+      const brake = speed * (1 - Math.exp(-1.85*Math.abs(speed)*dt));
+      v.x -= n.x*brake;
+      v.y -= n.y*brake;
+      v.z -= n.z*brake;
     }
   }
 
   reset() {
+    this.airborne = 0;
     this.elapsed = INTERVAL - .9;
     this.count = 0;
     this.feeding = false;
